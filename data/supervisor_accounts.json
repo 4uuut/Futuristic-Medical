@@ -1,0 +1,82 @@
+[
+  {
+    "id": "sup-01",
+    "name": "Charles Carrington",
+    "username": "bane.89",
+    "rank": "Wakil Kepala Rumah Sakit",
+    "status": "Aktif",
+    "salt": "642e70eaa3140266a6debc35c6fcaf71",
+    "hash": "9a28d637cc89b72dc34012bf70d7881a8f5dcf2773d831ef5773678723c9b54ed409f37126ace036716afb377719fa27cf24a0c8a8c5df6b63f725bb4f21e56b",
+    "createdAt": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "id": "sup-02",
+    "name": "Alvaro Arthemis",
+    "username": "rumere2705",
+    "rank": "Konsultan Medis Utama",
+    "status": "Aktif",
+    "salt": "e6420a8b53d03cbde0cfe2f71dbbcb05",
+    "hash": "457c95c685d42d53261adac6b219aa9a5dedcff46d3bb73118a805f3a605e9547f5ac263197e4565bb58283efb3cb6c7033dec03b613814b51d92d7ff1ddac32",
+    "createdAt": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "id": "sup-03",
+    "name": "Justine Arthemis",
+    "username": "helznur",
+    "rank": "Konsultan Medis Utama",
+    "status": "Aktif",
+    "salt": "1a1682ad18ab04b346a9f7ac7ad67023",
+    "hash": "bc1dda9566d3f9155df1589859647825d6268e2165b6d874e23fef353a09db398fc78633cf0a23b18919da26d5a2b33facc1ef22ee0610bbf44269888ab86296",
+    "createdAt": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "id": "sup-04",
+    "name": "Oliver_Theodore",
+    "username": "asep_ganz",
+    "rank": "Kepala Ruangan",
+    "status": "Aktif",
+    "salt": "af52a44d2130c048761cccf1e77c0d9d",
+    "hash": "28f4d50d4e82016146b27153b544fc08da969c09aae39c6ba7b27aa3d9ca7ee0f9f59459a93194b527ff38b5e2c143d8a253959ecf604f722dbed397555c49b3",
+    "createdAt": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "id": "sup-05",
+    "name": "Leonard Carrington",
+    "username": "LinuxSamp",
+    "rank": "Kepala Ruangan",
+    "status": "Aktif",
+    "salt": "553c8d0bfbc2ea2aade445a080013c76",
+    "hash": "7b08fd050c279736d1d0208b3d9ce4d276a444bf5b9cca52b3da9c740ed501a4835595b3738fa09f9d3837e3b926169689eaf940424c3846cb21748b2c442fc8",
+    "createdAt": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "id": "sup-06",
+    "name": "Jackson_James",
+    "username": "dapit030605",
+    "rank": "Kepala Ruangan",
+    "status": "Aktif",
+    "salt": "dac0c0abffa87da1418fd1556233a149",
+    "hash": "d2c869045c18037f8d20de9c094b1532292563b167115778280e0cd0f09bc8980b00ec6ff36172048e80d95f642767c9834c1906cdf60407eddb1b05ee70310b",
+    "createdAt": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "id": "sup-07",
+    "name": "Hendra_Wijaya",
+    "username": "adit12340962",
+    "rank": "Kepala Ruangan",
+    "status": "Aktif",
+    "salt": "d2d9ce95414819a80ae1aca357d9a3eb",
+    "hash": "8f182fe1dcc373906ffa81dc3e4d4637cc58eb9f215043c2ed5ee5848511366946e4bbd8a1392e9bb6d6825b64ed50871fcd728d8af9fd64171ae08e9ceb8517",
+    "createdAt": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "id": "sup-08",
+    "name": "Vian_Malfian",
+    "username": "viann_me",
+    "rank": "Kepala Ruangan",
+    "status": "Aktif",
+    "salt": "940e0a809489c89744de385c254542a1",
+    "hash": "a05cad851722a00c7c62c6ba01e82d939ed78a1690e6ea4a23f0e04de54bc565c4dd1fd9e9a945ee15c92c38bace22973a702b6a775d953be680e698b9778e73",
+    "createdAt": "2026-11-29T08:00:00.000Z"
+  }
+]

@@ -1,0 +1,10 @@
+{
+  "name": "High State Medical Department",
+  "description": "Futuristic medical department portal featuring Gemini AI patient diagnostics, interactive 3D holographic anatomy, gesture navigation, real-time medical record synchronization, haptic feedback, and multilingual patient accessibility.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

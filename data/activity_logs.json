@@ -1,0 +1,128 @@
+[
+  {
+    "id": "log-1796115877945-459",
+    "timestamp": "2026-12-01T09:04:37.945Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Hapus Berkas Lamaran",
+    "detail": "Test Verifikasi dihapus dari antrean."
+  },
+  {
+    "id": "log-1796115877919-836",
+    "timestamp": "2026-12-01T09:04:37.919Z",
+    "actor": "Test Verifikasi",
+    "action": "Lamaran Rekrutmen Baru",
+    "detail": "Test Verifikasi melamar posisi Paramedis Taktis EMS (EMS Tactical Response)."
+  },
+  {
+    "id": "log-1796115227288-253",
+    "timestamp": "2026-12-01T08:53:47.288Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Hapus Akun Atasan",
+    "detail": "Test Atasan (@test_atasan) dihapus."
+  },
+  {
+    "id": "log-1796115227284-487",
+    "timestamp": "2026-12-01T08:53:47.284Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Tambah Akun Atasan",
+    "detail": "Test Atasan (@test_atasan) · Kepala Ruangan"
+  },
+  {
+    "id": "log-1796114999893-556",
+    "timestamp": "2026-12-01T08:49:59.893Z",
+    "actor": "Leonard Carrington (Kepala Ruangan)",
+    "action": "Login Portal Atasan",
+    "detail": "Autentikasi kode akses akun @LinuxSamp."
+  },
+  {
+    "id": "log-1796114941183-688",
+    "timestamp": "2026-12-01T08:49:01.183Z",
+    "actor": "Leonard Carrington (Kepala Ruangan)",
+    "action": "Login Portal Atasan",
+    "detail": "Autentikasi kode akses akun @LinuxSamp."
+  },
+  {
+    "id": "log-1796114899182-275",
+    "timestamp": "2026-12-01T08:48:19.182Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Login Portal Atasan",
+    "detail": "Login via kode akses server."
+  },
+  {
+    "id": "log-1796114854827-297",
+    "timestamp": "2026-12-01T08:47:34.828Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Buat Kode Akses Baru",
+    "detail": "Kode akses diperbarui untuk Vian_Malfian (@viann_me)."
+  },
+  {
+    "id": "log-1796114852925-750",
+    "timestamp": "2026-12-01T08:47:32.925Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Buat Kode Akses Baru",
+    "detail": "Kode akses diperbarui untuk Hendra_Wijaya (@adit12340962)."
+  },
+  {
+    "id": "log-1796114849442-580",
+    "timestamp": "2026-12-01T08:47:29.442Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Buat Kode Akses Baru",
+    "detail": "Kode akses diperbarui untuk Jackson_James (@dapit030605)."
+  },
+  {
+    "id": "log-1796114848424-769",
+    "timestamp": "2026-12-01T08:47:28.424Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Buat Kode Akses Baru",
+    "detail": "Kode akses diperbarui untuk Leonard Carrington (@LinuxSamp)."
+  },
+  {
+    "id": "log-1796114847365-993",
+    "timestamp": "2026-12-01T08:47:27.365Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Buat Kode Akses Baru",
+    "detail": "Kode akses diperbarui untuk Oliver_Theodore (@asep_ganz)."
+  },
+  {
+    "id": "log-1796114845996-94",
+    "timestamp": "2026-12-01T08:47:25.996Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Buat Kode Akses Baru",
+    "detail": "Kode akses diperbarui untuk Justine Arthemis (@helznur)."
+  },
+  {
+    "id": "log-1796114844062-213",
+    "timestamp": "2026-12-01T08:47:24.062Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Buat Kode Akses Baru",
+    "detail": "Kode akses diperbarui untuk Alvaro Arthemis (@rumere2705)."
+  },
+  {
+    "id": "log-1796114843013-109",
+    "timestamp": "2026-12-01T08:47:23.013Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Ubah Akun Atasan",
+    "detail": "Charles Carrington · Wakil Kepala Rumah Sakit (Aktif)"
+  },
+  {
+    "id": "log-1796114839209-688",
+    "timestamp": "2026-12-01T08:47:19.209Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Buat Kode Akses Baru",
+    "detail": "Kode akses diperbarui untuk Charles Carrington (@bane.89)."
+  },
+  {
+    "id": "log-1796114788233-500",
+    "timestamp": "2026-12-01T08:46:28.233Z",
+    "actor": "Kepala Rumah Sakit",
+    "action": "Login Portal Atasan",
+    "detail": "Login via kode akses server."
+  },
+  {
+    "id": "log-init",
+    "timestamp": "2026-12-01T08:45:44.798Z",
+    "actor": "System",
+    "action": "Inisialisasi Roster SAMD",
+    "detail": "Memuat 148 anggota dari database/CSV awal."
+  }
+]
