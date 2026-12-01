@@ -11,6 +11,7 @@ export interface TranslationBundle {
     records: string;
     members: string;
     info: string;
+    rules: string;
     protocols: string;
     schedule: string;
     ctaScan: string;
@@ -181,6 +182,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       records: 'Rekam Medis',
       members: 'Struktur Anggota',
       info: 'Berita & Karir',
+      rules: 'Rules',
       protocols: 'Prosedur Klinis',
       schedule: 'Jadwal Layanan',
       ctaScan: 'Pindai AI',
@@ -388,6 +390,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       records: 'Medical Records',
       members: 'Member Roster',
       info: 'News & Careers',
+      rules: 'Rules',
       protocols: 'Clinical Protocols',
       schedule: 'Service Schedule',
       ctaScan: 'AI Scan',
@@ -595,6 +598,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       records: '電子カルテ',
       members: '職員構成',
       info: 'ニュース・採用',
+      rules: 'Rules',
       protocols: '臨床プロトコル',
       schedule: '診療スケジュール',
       ctaScan: 'AIスキャン',
@@ -782,6 +786,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       records: 'السجلات الطبية',
       members: 'هيكل الأعضاء',
       info: 'الأخبار والتوظيف',
+      rules: 'القواعد',
       protocols: 'البروتوكولات السريرية',
       schedule: 'جدول الخدمات',
       ctaScan: 'فحص ذكي',
@@ -969,6 +974,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       records: 'Historiales',
       members: 'Personal y Rangos',
       info: 'Noticias y Empleo',
+      rules: 'Reglas',
       protocols: 'Protocolos',
       schedule: 'Horarios',
       ctaScan: 'Escáner IA',
@@ -1156,6 +1162,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       records: 'Dossiers Médicaux',
       members: 'Membres & Grades',
       info: 'Infos & Carrières',
+      rules: 'Règles',
       protocols: 'Protocoles',
       schedule: 'Horaires',
       ctaScan: 'Scan IA',

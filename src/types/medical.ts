@@ -6,6 +6,7 @@ export type NavSection =
   | 'records'
   | 'members'
   | 'info'
+  | 'rules'
   | 'protocols'
   | 'schedule'
   | 'supervisor';

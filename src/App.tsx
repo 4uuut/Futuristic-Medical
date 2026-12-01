@@ -36,6 +36,7 @@ import {
   PublicInfoHubView,
   type PublicInfoTab,
 } from './components/PublicInfoHubView';
+import { CitizenRulesView } from './components/CitizenRulesView';
 
 const NAV_ORDER: Array<Exclude<NavSection, 'supervisor'>> = [
   'home',
@@ -43,6 +44,7 @@ const NAV_ORDER: Array<Exclude<NavSection, 'supervisor'>> = [
   'records',
   'members',
   'info',
+  'rules',
   'protocols',
 ];
 
@@ -52,6 +54,7 @@ const SECTION_PATHS: Record<NavSection, string> = {
   records: '/rekam-medis',
   members: '/struktur-anggota',
   info: '/berita-karir',
+  rules: '/rules',
   protocols: '/prosedur-klinis',
   schedule: '/jadwal-layanan',
   supervisor: '/portal-atasan',
@@ -78,6 +81,10 @@ function resolveSectionFromLocation(): NavSection {
     case '/info':
     case '/berita-karir':
       return 'info';
+    case '/rules':
+    case '/regulasi':
+    case '/tata-tertib':
+      return 'rules';
     case '/protocols':
     case '/prosedur-klinis':
       return 'protocols';
@@ -399,7 +406,7 @@ export default function App() {
           </button>
 
           {/* Zone 2: concise single-line text nav links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300">
+          <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-[13px] lg:text-sm font-medium text-slate-300">
             {NAV_ORDER.map((section) => {
               const active = activeSection === section;
               return (
@@ -769,6 +776,7 @@ export default function App() {
                 else navigateTo('hologram');
               }}
               onOpenProtocols={() => navigateTo('protocols')}
+              onOpenRules={() => navigateTo('rules')}
             />
 
             {/* Immediate Interactive Hologram & AI Diagnostic Suite on Home */}
@@ -825,6 +833,14 @@ export default function App() {
             publicHub={publicHub}
             activeTab={activeInfoTab}
             onSelectTab={setActiveInfoTab}
+            onOpenRules={() => navigateTo('rules')}
+          />
+        )}
+
+        {activeSection === 'rules' && (
+          <CitizenRulesView
+            onOpenFees={() => openInfoSection('fees')}
+            onOpenContacts={() => openInfoSection('contacts')}
           />
         )}
 

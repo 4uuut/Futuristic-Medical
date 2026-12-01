@@ -41,6 +41,7 @@ interface PublicHomeShowcaseProps {
   onOpenInfoTab: (tab: PublicInfoTab) => void;
   onLaunchHologram?: () => void;
   onOpenProtocols?: () => void;
+  onOpenRules?: () => void;
 }
 
 export const PublicHomeShowcase: React.FC<PublicHomeShowcaseProps> = ({
@@ -48,6 +49,7 @@ export const PublicHomeShowcase: React.FC<PublicHomeShowcaseProps> = ({
   onOpenInfoTab,
   onLaunchHologram,
   onOpenProtocols,
+  onOpenRules,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -369,10 +371,12 @@ export const PublicHomeShowcase: React.FC<PublicHomeShowcaseProps> = ({
             </div>
             <HapticButton
               haptic="tap"
-              onClick={() => onOpenInfoTab('regulations')}
+              onClick={() => (onOpenRules ? onOpenRules() : onOpenInfoTab('regulations'))}
               className="text-xs font-semibold text-cyan-700 hover:text-cyan-900"
             >
-              Baca Semua Pasal ({publicHub.regulations.length}) →
+              {onOpenRules
+                ? 'Baca Tata Tertib & Rules (Pasal 1–7) →'
+                : `Baca Semua Pasal (${publicHub.regulations.length}) →`}
             </HapticButton>
           </div>
           <div className="space-y-3">
@@ -447,12 +451,14 @@ interface PublicInfoHubViewProps {
   publicHub: PublicInfoHubData | null;
   activeTab: PublicInfoTab;
   onSelectTab: (tab: PublicInfoTab) => void;
+  onOpenRules?: () => void;
 }
 
 export const PublicInfoHubView: React.FC<PublicInfoHubViewProps> = ({
   publicHub,
   activeTab,
   onSelectTab,
+  onOpenRules,
 }) => {
   // News State
   const [newsCategory, setNewsCategory] = useState<string>('ALL');
@@ -1227,17 +1233,28 @@ export const PublicInfoHubView: React.FC<PublicInfoHubViewProps> = ({
       {/* TAB 5: REGULASI MEDIS & HAK PASIEN */}
       {activeTab === 'regulations' && (
         <div className="space-y-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-5 flex items-start gap-3">
-            <ShieldCheck className="w-5 h-5 text-cyan-700 shrink-0 mt-0.5" />
-            <div>
-              <div className="text-sm font-semibold text-slate-900">
-                Piagam Regulasi Klinis &amp; Perlindungan Pasien
+          <div className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <ShieldCheck className="w-5 h-5 text-cyan-700 shrink-0 mt-0.5" />
+              <div>
+                <div className="text-sm font-semibold text-slate-900">
+                  Piagam Regulasi Klinis &amp; Perlindungan Pasien
+                </div>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Seluruh personel Futuristic Medical Department terikat pada standar etika klinis,
+                  transparansi tarif, serta perlindungan privasi rekam medis elektronik (EHR).
+                </p>
               </div>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                Seluruh personel Futuristic Medical Department terikat pada standar etika klinis,
-                transparansi tarif, serta perlindungan privasi rekam medis elektronik (EHR).
-              </p>
             </div>
+            {onOpenRules && (
+              <HapticButton
+                haptic="tap"
+                onClick={onOpenRules}
+                className="px-4 py-2 rounded-lg bg-[#0B1F3A] hover:bg-[#13325c] text-white text-xs font-semibold whitespace-nowrap shrink-0 self-start sm:self-auto"
+              >
+                Buka Rules &amp; Tata Tertib LSMD →
+              </HapticButton>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">

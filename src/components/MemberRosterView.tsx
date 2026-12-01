@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { LayoutGrid, List, Search, Shield, UserCheck } from 'lucide-react';
+import { LayoutGrid, List, Search, Shield } from 'lucide-react';
 import type { DepartmentMember, MemberRankTier } from '../types/medical';
 import type { TranslationBundle } from '../i18n/translations';
 import { HapticButton } from './HapticButton';
@@ -184,8 +184,7 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
                 <th className="py-3 px-4 text-start">{t.members.colName}</th>
                 <th className="py-3 px-4 text-start">{t.members.colRank}</th>
                 <th className="py-3 px-4 text-start">{t.members.colDivision}</th>
-                <th className="py-3 px-4 text-start">Duty / Absen</th>
-                <th className="py-3 px-4 text-start">Status</th>
+                <th className="py-3 px-4 text-start">{t.members.colSpecialty}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -206,25 +205,7 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
                     </span>
                   </td>
                   <td className="py-3 px-4 text-xs text-slate-600">{member.division}</td>
-                  <td className="py-3 px-4 font-mono text-xs tabular-nums text-slate-600 whitespace-nowrap">
-                    {typeof member.dutyCount === 'number'
-                      ? `Duty ${member.dutyCount} · Cuti ${member.cutiCount ?? 0} · Absen ${member.absenCount ?? 0}`
-                      : '—'}
-                  </td>
-                  <td className="py-3 px-4 whitespace-nowrap">
-                    <span
-                      className={`inline-flex items-center gap-1 text-xs font-semibold ${
-                        member.status === 'On Duty'
-                          ? 'text-emerald-700'
-                          : member.status === 'Izin'
-                            ? 'text-amber-700'
-                            : 'text-slate-600'
-                      }`}
-                    >
-                      <UserCheck className="w-3.5 h-3.5" />
-                      <span>{member.status}</span>
-                    </span>
-                  </td>
+                  <td className="py-3 px-4 text-xs text-slate-500">{member.specialty}</td>
                 </tr>
               ))}
             </tbody>
@@ -251,16 +232,8 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
                 <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{member.specialty}</p>
               </div>
 
-              <div className="border-t border-slate-100 pt-3 flex items-center justify-between text-xs text-slate-500 font-mono">
-                <span className="inline-flex items-center gap-1 text-emerald-700 font-sans font-medium">
-                  <UserCheck className="w-3.5 h-3.5" />
-                  <span>{member.status}</span>
-                </span>
-                <span>
-                  {typeof member.dutyCount === 'number'
-                    ? `Duty ${member.dutyCount} · ${member.languages}`
-                    : member.languages}
-                </span>
+              <div className="border-t border-slate-100 pt-3 flex items-center justify-end text-xs text-slate-500 font-mono">
+                <span>{member.languages}</span>
               </div>
             </div>
           ))}
