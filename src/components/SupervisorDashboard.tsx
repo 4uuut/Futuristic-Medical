@@ -928,7 +928,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     if (!newMemberName.trim() || !newMemberRank.trim()) return;
     setDataError(null);
     try {
-      const res = await fetch('/api/members', {
+      const res = await supervisorFetch('/api/members', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

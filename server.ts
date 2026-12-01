@@ -35,18 +35,29 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_VERCEL = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
 
-// Initialize server-side Gemini client per guidelines
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+// Initialize server-side Gemini client lazily
+let cachedAiClient: GoogleGenAI | null = null;
+function getAiClient(): GoogleGenAI {
+  if (!cachedAiClient) {
+    cachedAiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedAiClient;
+}
 
-const DATA_DIR = path.resolve(__dirname, 'data');
+const BUNDLED_DATA_DIR = fs.existsSync(path.resolve(__dirname, 'data'))
+  ? path.resolve(__dirname, 'data')
+  : path.resolve(process.cwd(), 'data');
+const DATA_DIR = BUNDLED_DATA_DIR;
+const RUNTIME_DATA_DIR = IS_VERCEL ? '/tmp/fmd-data' : DATA_DIR;
 const RECORDS_FILE = path.join(DATA_DIR, 'medical_records.json');
 const MEMBERS_FILE = path.join(DATA_DIR, 'department_members.json');
 const ATTENDANCE_FILE = path.join(DATA_DIR, 'attendance_records.json');
@@ -58,10 +69,11 @@ const SUPERVISOR_ACCOUNTS_FILE = path.join(DATA_DIR, 'supervisor_accounts.json')
 const SUPERVISOR_MASTER_FILE = path.join(DATA_DIR, 'supervisor_master_claim.json');
 const CSV_BATCHES_FILE = path.join(DATA_DIR, 'csv_batches.json');
 const ACTIVITY_LOG_FILE = path.join(DATA_DIR, 'activity_logs.json');
-const SAMPLE_CSV_FILE = path.resolve(
-  __dirname,
-  'public/assets/aistudio/Apsensi_SAMD_Futuristic_-_29_Nov_-__05_Des_c793a646.csv'
-);
+const SAMPLE_CSV_FILE = fs.existsSync(
+  path.resolve(__dirname, 'public/assets/aistudio/Apsensi_SAMD_Futuristic_-_29_Nov_-__05_Des_c793a646.csv')
+)
+  ? path.resolve(__dirname, 'public/assets/aistudio/Apsensi_SAMD_Futuristic_-_29_Nov_-__05_Des_c793a646.csv')
+  : path.resolve(process.cwd(), 'public/assets/aistudio/Apsensi_SAMD_Futuristic_-_29_Nov_-__05_Des_c793a646.csv');
 
 interface SupervisorAccountInternal {
   id: string;
@@ -94,13 +106,20 @@ interface CsvBatchInternal extends CsvBatchRecord {
 }
 
 function ensureDataDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs.existsSync(RUNTIME_DATA_DIR)) {
+    fs.mkdirSync(RUNTIME_DATA_DIR, { recursive: true });
   }
 }
 
 function loadJsonFile<T>(filePath: string, fallback: T): T {
   try {
+    if (IS_VERCEL) {
+      const runtimePath = path.join(RUNTIME_DATA_DIR, path.basename(filePath));
+      if (fs.existsSync(runtimePath)) {
+        const raw = fs.readFileSync(runtimePath, 'utf-8');
+        return JSON.parse(raw) as T;
+      }
+    }
     if (fs.existsSync(filePath)) {
       const raw = fs.readFileSync(filePath, 'utf-8');
       return JSON.parse(raw) as T;
@@ -114,7 +133,10 @@ function loadJsonFile<T>(filePath: string, fallback: T): T {
 function saveJsonFile<T>(filePath: string, data: T): void {
   try {
     ensureDataDir();
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
+    const targetPath = IS_VERCEL
+      ? path.join(RUNTIME_DATA_DIR, path.basename(filePath))
+      : filePath;
+    fs.writeFileSync(targetPath, JSON.stringify(data, null, 2), 'utf-8');
   } catch (err) {
     console.warn(`Could not write ${path.basename(filePath)}:`, err);
   }
@@ -920,8 +942,77 @@ function hasConfiguredSupervisorCredentials(): boolean {
 }
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32).toString('hex');
 const supervisorSessions = new Map<string, SupervisorSession>();
+const revokedTokenIds = new Set<string>();
 const requestSessionMap = new WeakMap<Request, SupervisorSession>();
+
+function getSessionSigningKey(): string {
+  return (
+    process.env.SESSION_SECRET ||
+    process.env.SUPERVISOR_ACCESS_CODE ||
+    process.env.GEMINI_API_KEY ||
+    EPHEMERAL_SESSION_KEY
+  );
+}
+
+function signSessionPayload(payload: {
+  sub: string;
+  aid?: string;
+  exp: number;
+  jti: string;
+}): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSigningKey())
+    .update(encoded)
+    .digest('hex');
+  return `${encoded}.${sig}`;
+}
+
+function verifySignedSessionToken(token: string): (SupervisorSession & { jti: string }) | null {
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const encoded = token.slice(0, dotIdx);
+  const sigHex = token.slice(dotIdx + 1);
+  if (!encoded || !sigHex) return null;
+
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', getSessionSigningKey())
+      .update(encoded)
+      .digest();
+    const providedSig = Buffer.from(sigHex, 'hex');
+    if (expectedSig.length !== providedSig.length) return null;
+    if (!crypto.timingSafeEqual(expectedSig, providedSig)) return null;
+
+    const decoded = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as {
+      sub?: unknown;
+      aid?: unknown;
+      exp?: unknown;
+      jti?: unknown;
+    };
+    if (
+      typeof decoded.sub !== 'string' ||
+      typeof decoded.exp !== 'number' ||
+      typeof decoded.jti !== 'string'
+    ) {
+      return null;
+    }
+    if (decoded.exp <= Date.now() || revokedTokenIds.has(decoded.jti)) {
+      return null;
+    }
+    return {
+      token,
+      supervisorName: decoded.sub,
+      accountId: typeof decoded.aid === 'string' ? decoded.aid : undefined,
+      expiresAt: decoded.exp,
+      jti: decoded.jti,
+    };
+  } catch {
+    return null;
+  }
+}
 
 function pruneExpiredSessions(): void {
   const now = Date.now();
@@ -934,12 +1025,19 @@ function pruneExpiredSessions(): void {
 
 function issueSupervisorSession(supervisorName: string, accountId?: string): SupervisorSession {
   pruneExpiredSessions();
-  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+  const jti = crypto.randomBytes(16).toString('hex');
+  const token = signSessionPayload({
+    sub: supervisorName,
+    ...(accountId ? { aid: accountId } : {}),
+    exp: expiresAt,
+    jti,
+  });
   const session: SupervisorSession = {
     token,
     supervisorName,
     accountId,
-    expiresAt: Date.now() + SESSION_TTL_MS,
+    expiresAt,
   };
   supervisorSessions.set(token, session);
   return session;
@@ -959,9 +1057,11 @@ function requireSupervisorAuth(req: Request, res: Response, next: NextFunction):
     res.status(401).json({ error: 'Sesi Portal Atasan diperlukan. Silakan masukkan Kode Akses.' });
     return;
   }
-  const session = supervisorSessions.get(token);
+  const verified = verifySignedSessionToken(token);
+  const cached = supervisorSessions.get(token);
+  const session = verified ?? cached;
   if (!session || session.expiresAt <= Date.now()) {
-    if (session) supervisorSessions.delete(token);
+    if (cached) supervisorSessions.delete(token);
     res.status(401).json({ error: 'Sesi Portal Atasan telah berakhir. Silakan masuk kembali.' });
     return;
   }
@@ -1054,47 +1154,49 @@ function broadcastSyncEvent(event: SyncEvent): void {
   }
 }
 
-// Live biometric telemetry tick every 3 seconds
-setInterval(() => {
-  if (sseClients.size === 0) return;
-  const now = new Date();
-  const timeLabel = now.toTimeString().slice(0, 5);
+// Live biometric telemetry tick helper (disabled on serverless Vercel cold functions)
+function startTelemetryInterval(): void {
+  setInterval(() => {
+    if (sseClients.size === 0) return;
+    const now = new Date();
+    const timeLabel = now.toTimeString().slice(0, 5);
 
-  patients = patients.map((p) => {
-    const hrDelta = Math.round((Math.random() - 0.5) * 3);
-    const nextHr = Math.max(52, Math.min(148, p.vitals.heartRateBpm + hrDelta));
-    const spo2Delta = Math.random() > 0.78 ? (Math.random() > 0.5 ? 1 : -1) : 0;
-    const nextSpo2 = Math.max(91, Math.min(100, p.vitals.spo2Pct + spo2Delta));
-    const nextNeural = Number(
-      Math.max(6.5, Math.min(15.5, p.vitals.neuralCoherenceHz + (Math.random() - 0.5) * 0.4)).toFixed(1)
-    );
+    patients = patients.map((p) => {
+      const hrDelta = Math.round((Math.random() - 0.5) * 3);
+      const nextHr = Math.max(52, Math.min(148, p.vitals.heartRateBpm + hrDelta));
+      const spo2Delta = Math.random() > 0.78 ? (Math.random() > 0.5 ? 1 : -1) : 0;
+      const nextSpo2 = Math.max(91, Math.min(100, p.vitals.spo2Pct + spo2Delta));
+      const nextNeural = Number(
+        Math.max(6.5, Math.min(15.5, p.vitals.neuralCoherenceHz + (Math.random() - 0.5) * 0.4)).toFixed(1)
+      );
 
-    const updatedVitals = {
-      ...p.vitals,
-      heartRateBpm: nextHr,
-      spo2Pct: nextSpo2,
-      neuralCoherenceHz: nextNeural,
-    };
+      const updatedVitals = {
+        ...p.vitals,
+        heartRateBpm: nextHr,
+        spo2Pct: nextSpo2,
+        neuralCoherenceHz: nextNeural,
+      };
 
-    const nextHistory = [
-      ...p.vitalsHistory.slice(-11),
-      { time: timeLabel, heartRateBpm: nextHr, spo2Pct: nextSpo2 },
-    ];
+      const nextHistory = [
+        ...p.vitalsHistory.slice(-11),
+        { time: timeLabel, heartRateBpm: nextHr, spo2Pct: nextSpo2 },
+      ];
 
-    return {
-      ...p,
-      vitals: updatedVitals,
-      vitalsHistory: nextHistory,
-      lastSyncedAt: now.toISOString(),
-    };
-  });
+      return {
+        ...p,
+        vitals: updatedVitals,
+        vitalsHistory: nextHistory,
+        lastSyncedAt: now.toISOString(),
+      };
+    });
 
-  broadcastSyncEvent({
-    type: 'vitals_tick',
-    timestamp: now.toISOString(),
-    patients,
-  });
-}, 3000);
+    broadcastSyncEvent({
+      type: 'vitals_tick',
+      timestamp: now.toISOString(),
+      patients,
+    });
+  }, 3000);
+}
 
 const LANGUAGE_NAMES: Record<LanguageCode, string> = {
   id: 'Indonesian (Bahasa Indonesia)',
@@ -1118,7 +1220,7 @@ const ORGAN_LABELS: Record<OrganSystemId, string> = {
   feet: 'Calves, Shins, Ankles & Pedal (Feet/Toes) Extremities',
 };
 
-async function startServer() {
+export async function createApp(): Promise<express.Express> {
   const app = express();
   app.use(express.json({ limit: '5mb' }));
 
@@ -1127,6 +1229,7 @@ async function startServer() {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
     sseClients.add(res);
@@ -1306,7 +1409,11 @@ async function startServer() {
   app.post('/api/supervisor/logout', (req: Request, res: Response) => {
     const token = extractBearerToken(req);
     if (token) {
-      const session = supervisorSessions.get(token);
+      const verified = verifySignedSessionToken(token);
+      if (verified?.jti) {
+        revokedTokenIds.add(verified.jti);
+      }
+      const session = verified ?? supervisorSessions.get(token);
       if (session) {
         recordActivityLog(session.supervisorName, 'Logout Portal Atasan', 'Keluar dari sesi Portal Atasan.');
       }
@@ -2201,7 +2308,7 @@ async function startServer() {
     res.json({ members });
   });
 
-  app.post('/api/members', (req: Request, res: Response) => {
+  app.post('/api/members', requireSupervisorAuth, (req: Request, res: Response) => {
     const body = req.body ?? {};
     const name = String(body.name ?? '').trim();
     const rank = String(body.rank ?? '').trim();
@@ -2538,7 +2645,7 @@ Provide a structured, medically grounded clinical decision-support assessment. I
           }
         : prompt;
 
-      const response = await ai.models.generateContent({
+      const response = await getAiClient().models.generateContent({
         model: 'gemini-4-hydrogen',
         contents: contentsPayload,
         config: {
@@ -2716,7 +2823,7 @@ Provide a structured, medically grounded clinical decision-support assessment. I
         ? targetLanguage
         : 'en';
 
-      const response = await ai.models.generateContent({
+      const response = await getAiClient().models.generateContent({
         model: 'gemini-4-hydrogen',
         contents: `Translate the following clinical medical note accurately into ${LANGUAGE_NAMES[lang]}. Preserve medical meaning while keeping it clear. Return only the translated text.\n\nText:\n${text}`,
       });
@@ -2728,6 +2835,12 @@ Provide a structured, medically grounded clinical decision-support assessment. I
       res.status(500).json({ error: message });
     }
   });
+
+  return app;
+}
+
+async function startStandaloneServer() {
+  const app = await createApp();
 
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
@@ -2744,12 +2857,17 @@ Provide a structured, medically grounded clinical decision-support assessment. I
     });
   }
 
+  startTelemetryInterval();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Futuristic Medical Department server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (!IS_VERCEL) {
+  startStandaloneServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
+
+export default createApp;

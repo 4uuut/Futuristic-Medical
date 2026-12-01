@@ -5,7 +5,6 @@ import {
   FileText,
   Globe,
   Hand,
-  Lock,
   Menu,
   ScanLine,
   Users,
@@ -38,7 +37,60 @@ import {
   type PublicInfoTab,
 } from './components/PublicInfoHubView';
 
-const NAV_ORDER: NavSection[] = ['home', 'hologram', 'records', 'members', 'info', 'protocols'];
+const NAV_ORDER: Array<Exclude<NavSection, 'supervisor'>> = [
+  'home',
+  'hologram',
+  'records',
+  'members',
+  'info',
+  'protocols',
+];
+
+const SECTION_PATHS: Record<NavSection, string> = {
+  home: '/beranda',
+  hologram: '/hologram-ai',
+  records: '/rekam-medis',
+  members: '/struktur-anggota',
+  info: '/berita-karir',
+  protocols: '/prosedur-klinis',
+  schedule: '/jadwal-layanan',
+  supervisor: '/portal-atasan',
+};
+
+function resolveSectionFromLocation(): NavSection {
+  if (typeof window === 'undefined') return 'home';
+  if (window.location.hash === '#atasan') return 'supervisor';
+  const normalized = window.location.pathname.replace(/\/+$/, '').toLowerCase() || '/';
+  switch (normalized) {
+    case '/':
+    case '/beranda':
+    case '/home':
+      return 'home';
+    case '/hologram':
+    case '/hologram-ai':
+      return 'hologram';
+    case '/records':
+    case '/rekam-medis':
+      return 'records';
+    case '/members':
+    case '/struktur-anggota':
+      return 'members';
+    case '/info':
+    case '/berita-karir':
+      return 'info';
+    case '/protocols':
+    case '/prosedur-klinis':
+      return 'protocols';
+    case '/schedule':
+    case '/jadwal-layanan':
+      return 'schedule';
+    case '/atasan':
+    case '/portal-atasan':
+      return 'supervisor';
+    default:
+      return 'home';
+  }
+}
 
 function clearLegacySupervisorStorage(): void {
   if (typeof window === 'undefined') return;
@@ -64,15 +116,9 @@ function clearLegacySupervisorStorage(): void {
 }
 
 export default function App() {
-  const [activeSection, setActiveSection] = useState<NavSection>(() => {
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.pathname === '/atasan' || window.location.hash === '#atasan')
-    ) {
-      return 'supervisor';
-    }
-    return 'home';
-  });
+  const [activeSection, setActiveSection] = useState<NavSection>(() =>
+    resolveSectionFromLocation()
+  );
   const [language, setLanguage] = useState<LanguageCode>('id');
   const [hapticMode, setHapticMode] = useState<HapticMode>('full');
   const [cameraGestureEnabled, setCameraGestureEnabled] = useState(false);
@@ -111,6 +157,7 @@ export default function App() {
       .then((data) => {
         if (active && Array.isArray(data.patients)) {
           setPatients(data.patients);
+          setSseConnected(true);
           if (data.patients[0]) {
             setActivePatientId((curr) => curr || data.patients[0].id);
           }
@@ -182,12 +229,30 @@ export default function App() {
       }
     };
     eventSource.onerror = () => {
-      if (active) setSseConnected(false);
+      if (!active) return;
+      fetch('/api/records')
+        .then((res) => (res.ok ? res.json() : Promise.reject(new Error('offline'))))
+        .then((data) => {
+          if (active) {
+            setSseConnected(Array.isArray(data.patients));
+          }
+        })
+        .catch(() => {
+          if (active) setSseConnected(false);
+        });
     };
+
+    const handlePopState = () => {
+      if (active) {
+        setActiveSection(resolveSectionFromLocation());
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
 
     return () => {
       active = false;
       eventSource.close();
+      window.removeEventListener('popstate', handlePopState);
     };
   }, []);
 
@@ -196,9 +261,9 @@ export default function App() {
     setActiveSection(section);
     setMobileMenuOpen(false);
     if (typeof window !== 'undefined') {
-      const nextHash = section === 'supervisor' ? '#atasan' : '';
-      if (window.location.hash !== nextHash) {
-        window.history.replaceState(null, '', nextHash || window.location.pathname);
+      const targetPath = SECTION_PATHS[section] ?? '/beranda';
+      if (window.location.pathname !== targetPath || window.location.hash) {
+        window.history.pushState(null, '', targetPath);
       }
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -271,7 +336,7 @@ export default function App() {
       if (nextIdx !== idx) {
         triggerHaptic('gesture');
         setLastGestureLabel(dx < 0 ? 'Swipe Next' : 'Swipe Prev');
-        setActiveSection(NAV_ORDER[nextIdx]);
+        navigateTo(NAV_ORDER[nextIdx]);
       }
     }
   };
@@ -299,9 +364,6 @@ export default function App() {
     []
   );
 
-  const handleMemberAdded = useCallback((member: DepartmentMember) => {
-    setMembers((prev) => [...prev, member]);
-  }, []);
 
   // Apply supervisor live-edited site info for Indonesian default or custom announcements
   const effectiveBrand =
@@ -336,11 +398,10 @@ export default function App() {
             {effectiveBrand}
           </button>
 
-          {/* Zone 2: 5 concise single-line text nav links */}
+          {/* Zone 2: concise single-line text nav links */}
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300">
             {NAV_ORDER.map((section) => {
               const active = activeSection === section;
-              const label = section === 'supervisor' ? t.toolbar.supervisorPortal : t.nav[section];
               return (
                 <button
                   key={section}
@@ -352,7 +413,7 @@ export default function App() {
                       : 'text-slate-300 border-transparent hover:text-white'
                   }`}
                 >
-                  {label}
+                  {t.nav[section]}
                 </button>
               );
             })}
@@ -394,16 +455,9 @@ export default function App() {
                     : 'text-slate-300 hover:bg-white/5'
                 }`}
               >
-                {section === 'supervisor' ? t.toolbar.supervisorPortal : t.nav[section]}
+                {t.nav[section]}
               </HapticButton>
             ))}
-            <HapticButton
-              haptic="confirm"
-              onClick={() => navigateTo('supervisor')}
-              className="w-full text-start px-3 py-2.5 rounded-lg text-sm font-medium text-amber-200 hover:bg-white/5"
-            >
-              {t.toolbar.supervisorPortal}
-            </HapticButton>
           </div>
         )}
       </header>
@@ -440,28 +494,8 @@ export default function App() {
             )}
           </div>
 
-          {/* Language, Haptic Mode & Portal Atasan Entry */}
+          {/* Language & Haptic Mode */}
           <div className="flex flex-wrap items-center gap-3">
-            <HapticButton
-              haptic="confirm"
-              onClick={() => navigateTo('supervisor')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md border text-xs font-semibold whitespace-nowrap ${
-                activeSection === 'supervisor'
-                  ? 'bg-[#0B1F3A] text-white border-[#0B1F3A]'
-                  : 'bg-slate-50 text-[#0B1F3A] border-slate-300 hover:border-cyan-600'
-              }`}
-            >
-              {activeSupervisor ? (
-                <span
-                  aria-hidden="true"
-                  className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
-                />
-              ) : (
-                <Lock className="w-3 h-3" />
-              )}
-              <span>{t.toolbar.supervisorPortal}</span>
-            </HapticButton>
-
             <div className="flex items-center gap-1.5">
               <Vibrate className="w-3.5 h-3.5 text-slate-500" />
               <select
@@ -782,7 +816,6 @@ export default function App() {
         {activeSection === 'members' && (
           <MemberRosterView
             members={members}
-            onMemberAdded={handleMemberAdded}
             t={t}
           />
         )}
@@ -829,18 +862,18 @@ export default function App() {
       <footer className="bg-[#0B1F3A] text-slate-300 border-t border-slate-800">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2">
-            <Activity className="w-4 h-4 text-cyan-400 shrink-0" />
+            <button
+              type="button"
+              onClick={() => navigateTo('supervisor')}
+              aria-label="Status Sistem"
+              className="p-0.5 rounded text-cyan-400 hover:text-cyan-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan-400 cursor-pointer transition-colors"
+            >
+              <Activity className="w-4 h-4 shrink-0" />
+            </button>
             <span>{t.footer.copyright}</span>
           </div>
           <div className="flex items-center gap-4 text-slate-400">
             <span>{t.footer.accessibilityNote}</span>
-            <button
-              type="button"
-              onClick={() => navigateTo('supervisor')}
-              className="text-cyan-300 hover:text-white underline underline-offset-4 cursor-pointer"
-            >
-              {t.toolbar.supervisorPortal}
-            </button>
           </div>
         </div>
       </footer>

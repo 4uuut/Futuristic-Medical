@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { LayoutGrid, List, Plus, Search, Shield, UserCheck } from 'lucide-react';
+import { LayoutGrid, List, Search, Shield, UserCheck } from 'lucide-react';
 import type { DepartmentMember, MemberRankTier } from '../types/medical';
 import type { TranslationBundle } from '../i18n/translations';
 import { HapticButton } from './HapticButton';
@@ -7,27 +7,17 @@ import { triggerHaptic } from '../utils/haptics';
 
 interface MemberRosterViewProps {
   members: DepartmentMember[];
-  onMemberAdded: (member: DepartmentMember) => void;
   t: TranslationBundle;
 }
 
 export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
   members,
-  onMemberAdded,
   t,
 }) => {
   const [tierFilter, setTierFilter] = useState<'all' | MemberRankTier>('all');
   const [rankFilter, setRankFilter] = useState<string>('ALL');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('table');
   const [query, setQuery] = useState('');
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [name, setName] = useState('');
-  const [rank, setRank] = useState('Perawat Umum');
-  const [rankTier, setRankTier] = useState<MemberRankTier>('paramedic');
-  const [division, setDivision] = useState('Keperawatan & Layanan Medis');
-  const [specialty, setSpecialty] = useState('Perawatan Pasien & Sinkronisasi Vital');
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const uniqueRanks = useMemo(() => {
     const set = new Set<string>();
@@ -61,36 +51,6 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
     });
   }, [members, query, rankFilter, tierFilter]);
 
-  const handleAddSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || !rank.trim()) return;
-    setSubmitting(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch('/api/members', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name.trim(),
-          rank: rank.trim(),
-          rankTier,
-          division: division.trim(),
-          specialty: specialty.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to add member');
-      triggerHaptic('confirm');
-      onMemberAdded(data.member);
-      setName('');
-      setShowAddForm(false);
-    } catch (err) {
-      triggerHaptic('alert');
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to add member.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   const tierTabs: Array<{ id: 'all' | MemberRankTier; label: string }> = [
     { id: 'all', label: `${t.members.filterAll} (${counts.total})` },
@@ -101,23 +61,12 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
 
   return (
     <section className="mx-auto max-w-7xl px-4 sm:px-6 py-10 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 pb-6">
-        <div>
-          <h2 className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">
-            {t.members.title}
-          </h2>
-          <div className="mt-3 h-0.5 w-16 bg-amber-500" />
-          <p className="text-sm text-slate-600 mt-3 max-w-2xl">{t.members.subtitle}</p>
-        </div>
-
-        <HapticButton
-          haptic="confirm"
-          onClick={() => setShowAddForm((s) => !s)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0B1F3A] text-white text-sm font-medium hover:bg-[#13325c] whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{t.members.addMember}</span>
-        </HapticButton>
+      <div className="border-b border-slate-200 pb-6">
+        <h2 className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">
+          {t.members.title}
+        </h2>
+        <div className="mt-3 h-0.5 w-16 bg-amber-500" />
+        <p className="text-sm text-slate-600 mt-3 max-w-2xl">{t.members.subtitle}</p>
       </div>
 
       {/* Summary Counts */}
@@ -148,97 +97,6 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
         </div>
       </div>
 
-      {errorMsg && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-          {errorMsg}
-        </div>
-      )}
-
-      {showAddForm && (
-        <form
-          onSubmit={handleAddSubmit}
-          className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
-        >
-          <h3 className="text-base font-semibold text-slate-900">{t.members.addFormTitle}</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                {t.members.colName}
-              </label>
-              <input
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Nama Anggota (username)"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-cyan-600 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                {t.members.colRank}
-              </label>
-              <input
-                required
-                value={rank}
-                onChange={(e) => setRank(e.target.value)}
-                placeholder="Kepala Ruangan / Perawat / Import"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-cyan-600 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                {t.members.tierLabel}
-              </label>
-              <select
-                value={rankTier}
-                onChange={(e) => setRankTier(e.target.value as MemberRankTier)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-cyan-600 focus:outline-none"
-              >
-                <option value="command">{t.members.filterCommand}</option>
-                <option value="specialist">{t.members.filterSpecialist}</option>
-                <option value="paramedic">{t.members.filterParamedic}</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                {t.members.colDivision}
-              </label>
-              <input
-                value={division}
-                onChange={(e) => setDivision(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-cyan-600 focus:outline-none"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              {t.members.colSpecialty}
-            </label>
-            <input
-              value={specialty}
-              onChange={(e) => setSpecialty(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-cyan-600 focus:outline-none"
-            />
-          </div>
-          <div className="flex items-center justify-end gap-3">
-            <HapticButton
-              haptic="tap"
-              onClick={() => setShowAddForm(false)}
-              className="px-4 py-2 rounded-lg border border-slate-300 text-sm text-slate-700 hover:bg-slate-50"
-            >
-              {t.records.cancel}
-            </HapticButton>
-            <HapticButton
-              type="submit"
-              haptic="confirm"
-              disabled={submitting}
-              className="px-4 py-2 rounded-lg bg-cyan-600 text-white text-sm font-medium hover:bg-cyan-700"
-            >
-              {t.members.saveMember}
-            </HapticButton>
-          </div>
-        </form>
-      )}
 
       {/* Filter Segmented Bar, Rank Filter, View Toggle & Search */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
