@@ -1807,6 +1807,28 @@ export async function createApp(): Promise<express.Express> {
     res.json({ deletedId: removed.id, activityLogs });
   });
 
+  const adjustMemberAttendanceCount = (
+    memberId: string,
+    status: AttendanceStatus,
+    delta: 1 | -1
+  ): boolean => {
+    let changed = false;
+    members = members.map((m) => {
+      if (m.id !== memberId) return m;
+      changed = true;
+      const isDuty = status === 'HADIR' || status === 'TERLAMBAT';
+      const isIzin = status === 'IZIN' || status === 'CUTI';
+      const isAlpa = status === 'ABSEN';
+      return {
+        ...m,
+        dutyCount: Math.max(0, (m.dutyCount ?? 0) + (isDuty ? delta : 0)),
+        cutiCount: Math.max(0, (m.cutiCount ?? 0) + (isIzin ? delta : 0)),
+        absenCount: Math.max(0, (m.absenCount ?? 0) + (isAlpa ? delta : 0)),
+      };
+    });
+    return changed;
+  };
+
   app.post('/api/supervisor/attendance', (req: Request, res: Response) => {
     const actor = resolveSupervisorActor(req);
     const body = req.body ?? {};
@@ -1832,12 +1854,20 @@ export async function createApp(): Promise<express.Express> {
     };
     attendanceRecords = [newRecord, ...attendanceRecords];
     saveJsonFile(ATTENDANCE_FILE, attendanceRecords);
+    if (adjustMemberAttendanceCount(member.id, status, 1)) {
+      saveJsonFile(MEMBERS_FILE, members);
+      broadcastSyncEvent({
+        type: 'members_updated',
+        timestamp: new Date().toISOString(),
+        members,
+      });
+    }
     recordActivityLog(
       actor,
       'Catat Absensi / Izin',
       `${newRecord.memberName} (${newRecord.status}) · ${newRecord.shift}`
     );
-    res.status(201).json({ attendance: newRecord, activityLogs });
+    res.status(201).json({ attendance: newRecord, members, activityLogs });
   });
 
   app.patch('/api/supervisor/attendance/:id', (req: Request, res: Response) => {
@@ -1849,9 +1879,12 @@ export async function createApp(): Promise<express.Express> {
     }
     const validStatuses: AttendanceStatus[] = ['HADIR', 'TERLAMBAT', 'IZIN', 'CUTI', 'ABSEN'];
     const existing = attendanceRecords[idx];
+    const nextStatus: AttendanceStatus = validStatuses.includes(req.body?.status)
+      ? req.body.status
+      : existing.status;
     const updated: AttendanceRecord = {
       ...existing,
-      status: validStatuses.includes(req.body?.status) ? req.body.status : existing.status,
+      status: nextStatus,
       checkOut:
         typeof req.body?.checkOut === 'string'
           ? req.body.checkOut.slice(0, 10)
@@ -1861,12 +1894,51 @@ export async function createApp(): Promise<express.Express> {
     };
     attendanceRecords[idx] = updated;
     saveJsonFile(ATTENDANCE_FILE, attendanceRecords);
+    if (nextStatus !== existing.status) {
+      adjustMemberAttendanceCount(existing.memberId, existing.status, -1);
+      adjustMemberAttendanceCount(existing.memberId, nextStatus, 1);
+      saveJsonFile(MEMBERS_FILE, members);
+      broadcastSyncEvent({
+        type: 'members_updated',
+        timestamp: new Date().toISOString(),
+        members,
+      });
+    }
     recordActivityLog(
       actor,
       'Ubah Status Absensi',
       `${updated.memberName} → ${updated.status}`
     );
-    res.json({ attendance: updated, activityLogs });
+    res.json({ attendance: updated, members, activityLogs });
+  });
+
+  app.delete('/api/supervisor/attendance/:id', (req: Request, res: Response) => {
+    const actor = resolveSupervisorActor(req);
+    const existing = attendanceRecords.find((a) => a.id === req.params.id);
+    if (!existing) {
+      if (IS_VERCEL) {
+        res.json({ deletedId: req.params.id, members, activityLogs });
+        return;
+      }
+      res.status(404).json({ error: 'Catatan absensi / izin tidak ditemukan.' });
+      return;
+    }
+    attendanceRecords = attendanceRecords.filter((a) => a.id !== req.params.id);
+    saveJsonFile(ATTENDANCE_FILE, attendanceRecords);
+    if (adjustMemberAttendanceCount(existing.memberId, existing.status, -1)) {
+      saveJsonFile(MEMBERS_FILE, members);
+      broadcastSyncEvent({
+        type: 'members_updated',
+        timestamp: new Date().toISOString(),
+        members,
+      });
+    }
+    recordActivityLog(
+      actor,
+      'Hapus Catatan Absensi / Izin',
+      `${existing.memberName} (${existing.status} · ${existing.date}) dihapus.`
+    );
+    res.json({ deletedId: existing.id, members, activityLogs });
   });
 
   app.post('/api/supervisor/duty', (req: Request, res: Response) => {
@@ -1883,7 +1955,6 @@ export async function createApp(): Promise<express.Express> {
         ? members.find((m) => m.badgeId.toLowerCase() === requestedBadgeId.toLowerCase())
         : undefined);
 
-    let memberCreated = false;
     if (!member) {
       if (!requestedName) {
         res.status(400).json({ error: 'Pilih anggota terdaftar atau isi Nama Lengkap.' });
@@ -1912,7 +1983,6 @@ export async function createApp(): Promise<express.Express> {
         absenCount: 0,
       };
       members = [member, ...members];
-      memberCreated = true;
     }
 
     const dateStr = String(body.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
@@ -1978,13 +2048,11 @@ export async function createApp(): Promise<express.Express> {
     saveJsonFile(DUTY_FILE, dutyRecords);
     saveJsonFile(ATTENDANCE_FILE, attendanceRecords);
 
-    if (memberCreated) {
-      broadcastSyncEvent({
-        type: 'members_updated',
-        timestamp: new Date().toISOString(),
-        members,
-      });
-    }
+    broadcastSyncEvent({
+      type: 'members_updated',
+      timestamp: new Date().toISOString(),
+      members,
+    });
 
     recordActivityLog(
       actor,
@@ -2007,31 +2075,83 @@ export async function createApp(): Promise<express.Express> {
       return;
     }
     const existing = dutyRecords[idx];
-    const nextState = req.body?.dutyState === 'COMPLETED' ? 'COMPLETED' : existing.dutyState;
+    const body = req.body ?? {};
+    const nextState: 'ACTIVE' | 'COMPLETED' =
+      body.dutyState === 'ACTIVE'
+        ? 'ACTIVE'
+        : body.dutyState === 'COMPLETED'
+          ? 'COMPLETED'
+          : existing.dutyState;
+    const nextSector =
+      typeof body.sector === 'string' && body.sector.trim()
+        ? body.sector.trim().slice(0, 100)
+        : existing.sector;
+    const nextShift =
+      typeof body.shift === 'string' && body.shift.trim()
+        ? body.shift.trim().slice(0, 40)
+        : existing.shift;
+    const nextNotes =
+      typeof body.notes === 'string' ? body.notes.trim().slice(0, 220) : existing.notes;
+    const nextSummary =
+      typeof body.summary === 'string' && body.summary.trim()
+        ? body.summary.trim().slice(0, 220)
+        : nextNotes || existing.summary;
+
     const updated: DutyRecord = {
       ...existing,
+      sector: nextSector,
+      shift: nextShift,
       dutyState: nextState,
       endedAt:
-        nextState === 'COMPLETED' && existing.endedAt === 'Berlangsung'
-          ? new Date().toISOString().replace('T', ' ').slice(0, 16)
-          : existing.endedAt,
+        typeof body.endedAt === 'string' && body.endedAt.trim()
+          ? body.endedAt.trim().slice(0, 24)
+          : nextState === 'ACTIVE'
+            ? 'Berlangsung'
+            : existing.endedAt === 'Berlangsung'
+              ? new Date().toISOString().replace('T', ' ').slice(0, 16)
+              : existing.endedAt,
       durationHours:
-        typeof req.body?.durationHours === 'number'
-          ? Math.max(0.5, Math.min(24, req.body.durationHours))
+        typeof body.durationHours === 'number' && Number.isFinite(body.durationHours)
+          ? Math.max(0.5, Math.min(24, Number(body.durationHours)))
           : existing.durationHours,
       patientsHandled:
-        typeof req.body?.patientsHandled === 'number'
-          ? Math.max(0, Math.min(200, req.body.patientsHandled))
+        typeof body.patientsHandled === 'number' && Number.isFinite(body.patientsHandled)
+          ? Math.max(0, Math.min(200, Math.round(body.patientsHandled)))
           : existing.patientsHandled,
+      summary: nextSummary,
+      notes: nextNotes,
     };
     dutyRecords[idx] = updated;
     saveJsonFile(DUTY_FILE, dutyRecords);
     recordActivityLog(
       actor,
-      'Selesaikan Duty',
+      nextState === 'COMPLETED' && existing.dutyState === 'ACTIVE'
+        ? 'Selesaikan Duty'
+        : 'Perbarui Catatan Duty',
       `${updated.memberName} · ${updated.sector} (${updated.dutyState})`
     );
     res.json({ duty: updated, activityLogs });
+  });
+
+  app.delete('/api/supervisor/duty/:id', (req: Request, res: Response) => {
+    const actor = resolveSupervisorActor(req);
+    const existing = dutyRecords.find((d) => d.id === req.params.id);
+    if (!existing) {
+      if (IS_VERCEL) {
+        res.json({ deletedId: req.params.id, activityLogs });
+        return;
+      }
+      res.status(404).json({ error: 'Catatan duty tidak ditemukan.' });
+      return;
+    }
+    dutyRecords = dutyRecords.filter((d) => d.id !== req.params.id);
+    saveJsonFile(DUTY_FILE, dutyRecords);
+    recordActivityLog(
+      actor,
+      'Hapus Catatan Duty',
+      `${existing.memberName} (${existing.sector}) dihapus.`
+    );
+    res.json({ deletedId: existing.id, activityLogs });
   });
 
   app.patch('/api/supervisor/members/:id', (req: Request, res: Response) => {
@@ -2042,25 +2162,131 @@ export async function createApp(): Promise<express.Express> {
       return;
     }
     const existing = members[idx];
+    const body = req.body ?? {};
+    const validTiers = ['command', 'specialist', 'paramedic'] as const;
+    const nextRankTier = validTiers.includes(body.rankTier) ? body.rankTier : existing.rankTier;
+    const nextGajiAwal =
+      typeof body.gajiAwalNum === 'number' && Number.isFinite(body.gajiAwalNum)
+        ? Math.max(0, Math.round(body.gajiAwalNum))
+        : existing.gajiAwalNum ?? 0;
+    const nextPotongan =
+      typeof body.potonganNum === 'number' && Number.isFinite(body.potonganNum)
+        ? Math.max(0, Math.round(body.potonganNum))
+        : existing.potonganNum ?? 0;
+    const nextBonus =
+      typeof body.bonusNum === 'number' && Number.isFinite(body.bonusNum)
+        ? Math.max(0, Math.round(body.bonusNum))
+        : existing.bonusNum ?? 0;
+    const hasSalaryEdit =
+      typeof body.gajiAwalNum === 'number' ||
+      typeof body.potonganNum === 'number' ||
+      typeof body.bonusNum === 'number';
+    const nextTotalSalaryNum = hasSalaryEdit
+      ? Math.max(0, nextGajiAwal + nextBonus - nextPotongan)
+      : existing.totalSalaryNum ?? nextGajiAwal;
+    const nextTotalSalary = hasSalaryEdit
+      ? `Rp.${nextTotalSalaryNum.toLocaleString('en-US')}`
+      : existing.totalSalary ?? `Rp.${nextTotalSalaryNum.toLocaleString('en-US')}`;
+
     const updated: DepartmentMember = {
       ...existing,
-      rank: typeof req.body?.rank === 'string' && req.body.rank.trim() ? req.body.rank.trim().slice(0, 80) : existing.rank,
-      status: typeof req.body?.status === 'string' && req.body.status.trim() ? req.body.status.trim().slice(0, 30) : existing.status,
-      division: typeof req.body?.division === 'string' && req.body.division.trim() ? req.body.division.trim().slice(0, 80) : existing.division,
+      name:
+        typeof body.name === 'string' && body.name.trim()
+          ? body.name.trim().slice(0, 100)
+          : existing.name,
+      badgeId:
+        typeof body.badgeId === 'string' && body.badgeId.trim()
+          ? body.badgeId.trim().slice(0, 24)
+          : existing.badgeId,
+      rank:
+        typeof body.rank === 'string' && body.rank.trim()
+          ? body.rank.trim().slice(0, 80)
+          : existing.rank,
+      rankTier: nextRankTier,
+      status:
+        typeof body.status === 'string' && body.status.trim()
+          ? body.status.trim().slice(0, 30)
+          : existing.status,
+      division:
+        typeof body.division === 'string' && body.division.trim()
+          ? body.division.trim().slice(0, 80)
+          : existing.division,
+      specialty:
+        typeof body.specialty === 'string' && body.specialty.trim()
+          ? body.specialty.trim().slice(0, 120)
+          : existing.specialty,
+      reqGaji: typeof body.reqGaji === 'boolean' ? body.reqGaji : existing.reqGaji,
+      gajiAwalNum: nextGajiAwal,
+      potonganNum: nextPotongan,
+      bonusNum: nextBonus,
+      totalSalaryNum: nextTotalSalaryNum,
+      totalSalary: nextTotalSalary,
     };
     members[idx] = updated;
     saveJsonFile(MEMBERS_FILE, members);
     recordActivityLog(
       actor,
-      'Ubah Status Anggota',
-      `${updated.name} (${updated.badgeId}) → ${updated.status}`
+      typeof body.name === 'string' || hasSalaryEdit ? 'Perbarui Data Anggota' : 'Ubah Status Anggota',
+      `${updated.name} (${updated.badgeId}) · ${updated.rank} → ${updated.status}`
     );
     broadcastSyncEvent({
       type: 'members_updated',
       timestamp: new Date().toISOString(),
       members,
     });
-    res.json({ member: updated, activityLogs });
+    res.json({ member: updated, members, activityLogs });
+  });
+
+  app.delete('/api/supervisor/members/:id', (req: Request, res: Response) => {
+    const actor = resolveSupervisorActor(req);
+    const existing = members.find((m) => m.id === req.params.id);
+    if (!existing) {
+      if (IS_VERCEL) {
+        res.json({ deletedId: req.params.id, members, activityLogs });
+        return;
+      }
+      res.status(404).json({ error: 'Anggota tidak ditemukan.' });
+      return;
+    }
+    members = members.filter((m) => m.id !== req.params.id);
+    saveJsonFile(MEMBERS_FILE, members);
+    recordActivityLog(
+      actor,
+      'Hapus Anggota',
+      `${existing.name} (${existing.badgeId}) dihapus dari Struktur Anggota.`
+    );
+    broadcastSyncEvent({
+      type: 'members_updated',
+      timestamp: new Date().toISOString(),
+      members,
+    });
+    res.json({ deletedId: existing.id, members, activityLogs });
+  });
+
+  app.delete('/api/supervisor/activity-logs/:id', (req: Request, res: Response) => {
+    const existing = activityLogs.find((l) => l.id === req.params.id);
+    if (!existing) {
+      if (IS_VERCEL) {
+        res.json({ deletedId: req.params.id, activityLogs });
+        return;
+      }
+      res.status(404).json({ error: 'Log aktivitas tidak ditemukan.' });
+      return;
+    }
+    activityLogs = activityLogs.filter((l) => l.id !== req.params.id);
+    saveJsonFile(ACTIVITY_LOG_FILE, activityLogs);
+    res.json({ deletedId: existing.id, activityLogs });
+  });
+
+  app.delete('/api/supervisor/activity-logs', (req: Request, res: Response) => {
+    const actor = resolveSupervisorActor(req);
+    activityLogs = [];
+    recordActivityLog(
+      actor,
+      'Bersihkan Log Aktivitas',
+      'Seluruh riwayat log aktivitas sebelumnya dibersihkan oleh pimpinan.'
+    );
+    res.json({ activityLogs });
   });
 
   app.post('/api/supervisor/members/import-csv', (req: Request, res: Response) => {
@@ -2365,6 +2591,7 @@ export async function createApp(): Promise<express.Express> {
   });
 
   app.post('/api/members', requireSupervisorAuth, (req: Request, res: Response) => {
+    const actor = resolveSupervisorActor(req);
     const body = req.body ?? {};
     const name = String(body.name ?? '').trim();
     const rank = String(body.rank ?? '').trim();
@@ -2378,6 +2605,19 @@ export async function createApp(): Promise<express.Express> {
     const requestedBadge = typeof body.badgeId === 'string' && body.badgeId.trim()
       ? body.badgeId.trim().slice(0, 24)
       : computeNextSamdBadgeId();
+    const gajiAwalNum =
+      typeof body.gajiAwalNum === 'number' && Number.isFinite(body.gajiAwalNum)
+        ? Math.max(0, Math.round(body.gajiAwalNum))
+        : 0;
+    const bonusNum =
+      typeof body.bonusNum === 'number' && Number.isFinite(body.bonusNum)
+        ? Math.max(0, Math.round(body.bonusNum))
+        : 0;
+    const potonganNum =
+      typeof body.potonganNum === 'number' && Number.isFinite(body.potonganNum)
+        ? Math.max(0, Math.round(body.potonganNum))
+        : 0;
+    const totalSalaryNum = Math.max(0, gajiAwalNum + bonusNum - potonganNum);
     const newMember: DepartmentMember = {
       id: `mem-${Date.now()}`,
       badgeId: requestedBadge,
@@ -2388,22 +2628,33 @@ export async function createApp(): Promise<express.Express> {
       specialty: String(body.specialty || 'Emergency Holographic Triage').slice(0, 120),
       languages: String(body.languages || 'ID · EN'),
       status: 'On Duty',
+      reqGaji: Boolean(body.reqGaji),
       dutyCount: 0,
       cutiCount: 0,
       absenCount: 0,
+      gajiAwalNum,
+      potonganNum,
+      bonusNum,
+      totalSalaryNum,
+      totalSalary: `Rp.${totalSalaryNum.toLocaleString('en-US')}`,
     };
-    members = [...members, newMember];
+    members = [newMember, ...members];
     saveJsonFile(MEMBERS_FILE, members);
+    recordActivityLog(
+      actor,
+      'Tambah Anggota Manual',
+      `${newMember.name} (${newMember.badgeId}) · ${newMember.rank}`
+    );
     broadcastSyncEvent({
       type: 'members_updated',
       timestamp: new Date().toISOString(),
       members,
     });
-    res.status(201).json({ member: newMember });
+    res.status(201).json({ member: newMember, members, activityLogs });
   });
 
   // Admit a new patient record (Supervisor Portal only)
-  app.post('/api/records', (req: Request, res: Response) => {
+  app.post('/api/records', requireSupervisorAuth, (req: Request, res: Response) => {
     const actor = resolveSupervisorActor(req);
     const body = req.body ?? {};
     const fullName = String(body.fullName ?? '').trim();

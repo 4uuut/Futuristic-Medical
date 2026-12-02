@@ -182,13 +182,41 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   const [dutyNotes, setDutyNotes] = useState<string>('');
   const [dutyFilter, setDutyFilter] = useState<'ALL' | 'ACTIVE' | 'COMPLETED'>('ALL');
   const [dutyQuery, setDutyQuery] = useState('');
+  const [editingDuty, setEditingDuty] = useState<{
+    id: string;
+    sector: string;
+    shift: string;
+    durationHours: number;
+    patientsHandled: number;
+    dutyState: 'ACTIVE' | 'COMPLETED';
+    summary: string;
+  } | null>(null);
+  const [confirmDeleteDutyId, setConfirmDeleteDutyId] = useState<string | null>(null);
+  const [savingDutyId, setSavingDutyId] = useState<string | null>(null);
 
-  // Anggota Manual Form + Search Filter
+  // Anggota Manual Form + Search Filter + Edit/Delete
   const [newMemberName, setNewMemberName] = useState('');
   const [newMemberRank, setNewMemberRank] = useState('Perawat Umum');
   const [newMemberTier, setNewMemberTier] = useState<MemberRankTier>('paramedic');
   const [newMemberDivision, setNewMemberDivision] = useState('Keperawatan');
+  const [newMemberGajiAwal, setNewMemberGajiAwal] = useState('');
+  const [newMemberReqGaji, setNewMemberReqGaji] = useState(true);
   const [memberSearchQuery, setMemberSearchQuery] = useState('');
+  const [editingMember, setEditingMember] = useState<{
+    id: string;
+    name: string;
+    badgeId: string;
+    rank: string;
+    rankTier: MemberRankTier;
+    division: string;
+    status: string;
+    reqGaji: boolean;
+    gajiAwalNum: number;
+    bonusNum: number;
+    potonganNum: number;
+  } | null>(null);
+  const [confirmDeleteMemberId, setConfirmDeleteMemberId] = useState<string | null>(null);
+  const [savingMemberId, setSavingMemberId] = useState<string | null>(null);
 
   // Upload CSV State (Matching Screenshot)
   const [csvAutoSync, setCsvAutoSync] = useState(true);
@@ -212,11 +240,22 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   const [attStatus, setAttStatus] = useState<AttendanceStatus>('HADIR');
   const [attNotes, setAttNotes] = useState('');
 
-  // Pengajuan Izin / Cuti form
+  // Pengajuan Izin / Cuti form + Edit/Delete
   const [izinMemberId, setIzinMemberId] = useState('');
   const [izinType, setIzinType] = useState<'IZIN' | 'CUTI'>('IZIN');
   const [izinDate, setIzinDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [izinNotes, setIzinNotes] = useState('');
+  const [editingIzin, setEditingIzin] = useState<{
+    id: string;
+    status: AttendanceStatus;
+    notes: string;
+  } | null>(null);
+  const [confirmDeleteIzinId, setConfirmDeleteIzinId] = useState<string | null>(null);
+  const [savingIzinId, setSavingIzinId] = useState<string | null>(null);
+
+  // Log Aktivitas actions
+  const [savingLogId, setSavingLogId] = useState<string | null>(null);
+  const [confirmClearLogs, setConfirmClearLogs] = useState(false);
 
   // Akun Atasan Management State (Kode Akses Terenkripsi)
   const [newAccName, setNewAccName] = useState('');
@@ -271,6 +310,16 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   const [editingFee, setEditingFee] = useState<ServiceFeeItem | null>(null);
   const [editingContact, setEditingContact] = useState<EmergencyContactItem | null>(null);
   const [editingReg, setEditingReg] = useState<MedicalRegulationItem | null>(null);
+
+  // Clear stale inline confirmation states when switching dashboard tabs
+  useEffect(() => {
+    setConfirmDeleteAccId(null);
+    setConfirmDeleteHubKey(null);
+    setConfirmDeleteDutyId(null);
+    setConfirmDeleteMemberId(null);
+    setConfirmDeleteIzinId(null);
+    setConfirmClearLogs(false);
+  }, [activeTab]);
 
   // Compute next SAMD code dynamically
   const nextSamdCode = useMemo(() => {
@@ -784,6 +833,8 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   };
 
   const handleCompleteDuty = async (id: string) => {
+    setSavingDutyId(id);
+    setDataError(null);
     try {
       const res = await supervisorFetch(`/api/supervisor/duty/${id}`, {
         method: 'PATCH',
@@ -792,14 +843,79 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         },
         body: JSON.stringify({ dutyState: 'COMPLETED' }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menyelesaikan duty.');
       triggerHaptic('confirm');
       setDuties((prev) => prev.map((d) => (d.id === id ? data.duty : d)));
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      setStatusMessage(`Duty ${data.duty.memberName} ditandai Selesai.`);
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal memperbarui duty.');
+    } finally {
+      setSavingDutyId(null);
+    }
+  };
+
+  const handleSaveEditDuty = async () => {
+    if (!editingDuty || !editingDuty.sector.trim()) {
+      triggerHaptic('alert');
+      setDataError('Sektor / tugas duty tidak boleh kosong.');
+      return;
+    }
+    setSavingDutyId(editingDuty.id);
+    setDataError(null);
+    setStatusMessage(null);
+    try {
+      const res = await supervisorFetch(`/api/supervisor/duty/${editingDuty.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sector: editingDuty.sector.trim(),
+          shift: editingDuty.shift.trim(),
+          durationHours: Number(editingDuty.durationHours) || 1,
+          patientsHandled: Number(editingDuty.patientsHandled) || 0,
+          dutyState: editingDuty.dutyState,
+          summary: editingDuty.summary.trim(),
+          notes: editingDuty.summary.trim(),
+        }),
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal memperbarui catatan duty.');
+      triggerHaptic('confirm');
+      setDuties((prev) => prev.map((d) => (d.id === editingDuty.id ? data.duty : d)));
+      if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      setEditingDuty(null);
+      setStatusMessage(`Catatan duty ${data.duty.memberName} berhasil diperbarui.`);
+    } catch (err) {
+      triggerHaptic('alert');
+      setDataError(err instanceof Error ? err.message : 'Gagal memperbarui catatan duty.');
+    } finally {
+      setSavingDutyId(null);
+    }
+  };
+
+  const handleDeleteDuty = async (duty: DutyRecord) => {
+    setSavingDutyId(duty.id);
+    setDataError(null);
+    setStatusMessage(null);
+    try {
+      const res = await supervisorFetch(`/api/supervisor/duty/${duty.id}`, {
+        method: 'DELETE',
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal menghapus catatan duty.');
+      triggerHaptic('confirm');
+      setDuties((prev) => prev.filter((d) => d.id !== duty.id));
+      if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      setConfirmDeleteDutyId(null);
+      if (editingDuty?.id === duty.id) setEditingDuty(null);
+      setStatusMessage(`Catatan duty ${duty.memberName} berhasil dihapus.`);
+    } catch (err) {
+      triggerHaptic('alert');
+      setDataError(err instanceof Error ? err.message : 'Gagal menghapus catatan duty.');
+    } finally {
+      setSavingDutyId(null);
     }
   };
 
@@ -810,11 +926,10 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     setDataError(null);
     setStatusMessage(null);
     try {
-      const res = await fetch('/api/records', {
+      const res = await supervisorFetch('/api/records', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-supervisor-actor': supervisorName,
         },
         body: JSON.stringify({
           fullName: patientName.trim(),
@@ -830,7 +945,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
           clinicalNotes: patientNotes.trim() || undefined,
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal mendaftarkan pasien.');
       triggerHaptic('sync');
       setPatients((prev) => [data.patient, ...prev]);
@@ -912,6 +1027,103 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     }
   };
 
+  const handleSaveEditIzin = async () => {
+    if (!editingIzin) return;
+    setSavingIzinId(editingIzin.id);
+    setDataError(null);
+    setStatusMessage(null);
+    try {
+      const res = await supervisorFetch(`/api/supervisor/attendance/${editingIzin.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: editingIzin.status,
+          notes: editingIzin.notes.trim(),
+        }),
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal memperbarui pengajuan izin.');
+      triggerHaptic('confirm');
+      setAttendance((prev) => prev.map((a) => (a.id === editingIzin.id ? data.attendance : a)));
+      if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      setEditingIzin(null);
+      setStatusMessage(`Status pengajuan ${data.attendance.memberName} diperbarui menjadi ${data.attendance.status}.`);
+    } catch (err) {
+      triggerHaptic('alert');
+      setDataError(err instanceof Error ? err.message : 'Gagal memperbarui pengajuan izin.');
+    } finally {
+      setSavingIzinId(null);
+    }
+  };
+
+  const handleDeleteIzin = async (record: AttendanceRecord) => {
+    setSavingIzinId(record.id);
+    setDataError(null);
+    setStatusMessage(null);
+    try {
+      const res = await supervisorFetch(`/api/supervisor/attendance/${record.id}`, {
+        method: 'DELETE',
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal menghapus catatan izin.');
+      triggerHaptic('confirm');
+      setAttendance((prev) => prev.filter((a) => a.id !== record.id));
+      if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      setConfirmDeleteIzinId(null);
+      if (editingIzin?.id === record.id) setEditingIzin(null);
+      setStatusMessage(`Catatan ${record.status} milik ${record.memberName} berhasil dihapus.`);
+    } catch (err) {
+      triggerHaptic('alert');
+      setDataError(err instanceof Error ? err.message : 'Gagal menghapus catatan izin.');
+    } finally {
+      setSavingIzinId(null);
+    }
+  };
+
+  const handleDeleteActivityLog = async (logId: string) => {
+    setSavingLogId(logId);
+    setDataError(null);
+    try {
+      const res = await supervisorFetch(`/api/supervisor/activity-logs/${logId}`, {
+        method: 'DELETE',
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal menghapus log.');
+      triggerHaptic('confirm');
+      if (Array.isArray(data.activityLogs)) {
+        setActivityLogs(data.activityLogs);
+      } else {
+        setActivityLogs((prev) => prev.filter((l) => l.id !== logId));
+      }
+    } catch (err) {
+      triggerHaptic('alert');
+      setDataError(err instanceof Error ? err.message : 'Gagal menghapus log aktivitas.');
+    } finally {
+      setSavingLogId(null);
+    }
+  };
+
+  const handleClearActivityLogs = async () => {
+    setSavingLogId('ALL');
+    setDataError(null);
+    try {
+      const res = await supervisorFetch('/api/supervisor/activity-logs', {
+        method: 'DELETE',
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal membersihkan log.');
+      triggerHaptic('confirm');
+      setActivityLogs(Array.isArray(data.activityLogs) ? data.activityLogs : []);
+      setConfirmClearLogs(false);
+      setStatusMessage('Log aktivitas berhasil dibersihkan.');
+    } catch (err) {
+      triggerHaptic('alert');
+      setDataError(err instanceof Error ? err.message : 'Gagal membersihkan log aktivitas.');
+    } finally {
+      setSavingLogId(null);
+    }
+  };
+
   const handleExportMonthlyCsv = () => {
     triggerHaptic('confirm');
     const headers = [
@@ -954,6 +1166,8 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     e.preventDefault();
     if (!newMemberName.trim() || !newMemberRank.trim()) return;
     setDataError(null);
+    setStatusMessage(null);
+    const gajiNum = Math.max(0, Math.round(Number(newMemberGajiAwal.replace(/[^\d]/g, '')) || 0));
     try {
       const res = await supervisorFetch('/api/members', {
         method: 'POST',
@@ -964,15 +1178,19 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
           rank: newMemberRank.trim(),
           rankTier: newMemberTier,
           division: newMemberDivision.trim(),
+          reqGaji: newMemberReqGaji,
+          gajiAwalNum: gajiNum,
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menambahkan anggota.');
       triggerHaptic('sync');
-      const nextMembers = [data.member, ...members];
+      const nextMembers = Array.isArray(data.members) ? data.members : [data.member, ...members];
       setMembers(nextMembers);
+      if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       onMembersSynced(nextMembers);
       setNewMemberName('');
+      setNewMemberGajiAwal('');
       setStatusMessage(`Anggota ${data.member.name} (${data.member.badgeId}) ditambahkan ke Struktur Anggota.`);
     } catch (err) {
       triggerHaptic('alert');
@@ -981,6 +1199,8 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   };
 
   const handleUpdateMemberStatus = async (memberId: string, nextStatus: string) => {
+    setSavingMemberId(memberId);
+    setDataError(null);
     try {
       const res = await supervisorFetch(`/api/supervisor/members/${memberId}`, {
         method: 'PATCH',
@@ -989,16 +1209,94 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         },
         body: JSON.stringify({ status: nextStatus }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal mengubah status anggota.');
       triggerHaptic('confirm');
-      const nextList = members.map((m) => (m.id === memberId ? data.member : m));
+      const nextList = Array.isArray(data.members)
+        ? data.members
+        : members.map((m) => (m.id === memberId ? data.member : m));
       setMembers(nextList);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       onMembersSynced(nextList);
+      setStatusMessage(`Status ${data.member.name} diubah menjadi ${nextStatus}.`);
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal memperbarui anggota.');
+    } finally {
+      setSavingMemberId(null);
+    }
+  };
+
+  const handleSaveEditMember = async () => {
+    if (!editingMember || !editingMember.name.trim() || !editingMember.rank.trim()) {
+      triggerHaptic('alert');
+      setDataError('Nama lengkap dan pangkat anggota wajib diisi.');
+      return;
+    }
+    setSavingMemberId(editingMember.id);
+    setDataError(null);
+    setStatusMessage(null);
+    try {
+      const res = await supervisorFetch(`/api/supervisor/members/${editingMember.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: editingMember.name.trim(),
+          badgeId: editingMember.badgeId.trim(),
+          rank: editingMember.rank.trim(),
+          rankTier: editingMember.rankTier,
+          division: editingMember.division.trim(),
+          status: editingMember.status,
+          reqGaji: editingMember.reqGaji,
+          gajiAwalNum: Number(editingMember.gajiAwalNum) || 0,
+          bonusNum: Number(editingMember.bonusNum) || 0,
+          potonganNum: Number(editingMember.potonganNum) || 0,
+        }),
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal memperbarui data anggota.');
+      triggerHaptic('confirm');
+      const nextList = Array.isArray(data.members)
+        ? data.members
+        : members.map((m) => (m.id === editingMember.id ? data.member : m));
+      setMembers(nextList);
+      if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      onMembersSynced(nextList);
+      setEditingMember(null);
+      setStatusMessage(`Data anggota ${data.member.name} berhasil diperbarui.`);
+    } catch (err) {
+      triggerHaptic('alert');
+      setDataError(err instanceof Error ? err.message : 'Gagal memperbarui data anggota.');
+    } finally {
+      setSavingMemberId(null);
+    }
+  };
+
+  const handleDeleteMember = async (member: DepartmentMember) => {
+    setSavingMemberId(member.id);
+    setDataError(null);
+    setStatusMessage(null);
+    try {
+      const res = await supervisorFetch(`/api/supervisor/members/${member.id}`, {
+        method: 'DELETE',
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal menghapus anggota.');
+      triggerHaptic('confirm');
+      const nextList = Array.isArray(data.members)
+        ? data.members
+        : members.filter((m) => m.id !== member.id);
+      setMembers(nextList);
+      if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      onMembersSynced(nextList);
+      setConfirmDeleteMemberId(null);
+      if (editingMember?.id === member.id) setEditingMember(null);
+      setStatusMessage(`Anggota ${member.name} (${member.badgeId}) dihapus dari Struktur Anggota.`);
+    } catch (err) {
+      triggerHaptic('alert');
+      setDataError(err instanceof Error ? err.message : 'Gagal menghapus anggota.');
+    } finally {
+      setSavingMemberId(null);
     }
   };
 
@@ -2931,55 +3229,242 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
           </div>
 
           <div className="space-y-3">
-            {filteredDuties.slice(0, 40).map((duty) => (
-              <div
-                key={duty.id}
-                className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-500 tabular-nums">
-                    <span>{duty.badgeId}</span>
-                    <span>·</span>
-                    <span>{duty.sector}</span>
-                    {duty.shift && (
-                      <>
-                        <span>·</span>
-                        <span>{duty.shift}</span>
-                      </>
-                    )}
-                    <span>·</span>
-                    <span>
-                      {duty.startedAt} → {duty.endedAt}
-                    </span>
-                  </div>
-                  <div className="text-base font-semibold text-slate-900">
-                    {duty.memberName}{' '}
-                    <span className="text-xs font-normal text-slate-500">({duty.rank})</span>
-                  </div>
-                  <p className="text-sm text-slate-600">{duty.summary}</p>
-                </div>
+            {filteredDuties.slice(0, 40).map((duty) => {
+              const isEditingThis = editingDuty?.id === duty.id;
+              const isConfirmingDelete = confirmDeleteDutyId === duty.id;
+              const isBusy = savingDutyId === duty.id;
 
-                <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
-                  <div className="text-xs font-mono tabular-nums text-slate-700">
-                    {duty.durationHours} jam
-                  </div>
-                  {duty.dutyState === 'ACTIVE' ? (
-                    <HapticButton
-                      haptic="confirm"
-                      onClick={() => handleCompleteDuty(duty.id)}
-                      className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-medium whitespace-nowrap"
-                    >
-                      Selesaikan Duty
-                    </HapticButton>
+              return (
+                <div
+                  key={duty.id}
+                  className="rounded-xl border border-slate-200 bg-white p-5 space-y-3"
+                >
+                  {isEditingThis && editingDuty ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-lg border border-slate-200 text-xs">
+                      <div className="sm:col-span-2">
+                        <label className="block font-semibold text-slate-600 mb-1">
+                          Sektor / Tugas Duty
+                        </label>
+                        <input
+                          value={editingDuty.sector}
+                          onChange={(e) =>
+                            setEditingDuty({ ...editingDuty, sector: e.target.value })
+                          }
+                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1">Shift</label>
+                        <select
+                          value={editingDuty.shift}
+                          onChange={(e) =>
+                            setEditingDuty({ ...editingDuty, shift: e.target.value })
+                          }
+                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          {SHIFT_OPTIONS.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1">
+                          Status Duty
+                        </label>
+                        <select
+                          value={editingDuty.dutyState}
+                          onChange={(e) =>
+                            setEditingDuty({
+                              ...editingDuty,
+                              dutyState: e.target.value as 'ACTIVE' | 'COMPLETED',
+                            })
+                          }
+                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          <option value="ACTIVE">Aktif</option>
+                          <option value="COMPLETED">Selesai</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1">
+                          Durasi (Jam)
+                        </label>
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={24}
+                          step={0.5}
+                          value={editingDuty.durationHours}
+                          onChange={(e) =>
+                            setEditingDuty({
+                              ...editingDuty,
+                              durationHours: Number(e.target.value) || 1,
+                            })
+                          }
+                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1">
+                          Pasien Ditangani
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={200}
+                          value={editingDuty.patientsHandled}
+                          onChange={(e) =>
+                            setEditingDuty({
+                              ...editingDuty,
+                              patientsHandled: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block font-semibold text-slate-600 mb-1">
+                          Ringkasan / Catatan
+                        </label>
+                        <input
+                          value={editingDuty.summary}
+                          onChange={(e) =>
+                            setEditingDuty({ ...editingDuty, summary: e.target.value })
+                          }
+                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div className="sm:col-span-4 flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setEditingDuty(null)}
+                          className="px-3 py-1 rounded border border-slate-300 bg-white text-slate-600 text-xs font-medium cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={handleSaveEditDuty}
+                          className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          {isBusy ? 'Menyimpan...' : 'Simpan Duty'}
+                        </button>
+                      </div>
+                    </div>
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Selesai</span>
-                    </span>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-500 tabular-nums">
+                          <span>{duty.badgeId}</span>
+                          <span>·</span>
+                          <span>{duty.sector}</span>
+                          {duty.shift && (
+                            <>
+                              <span>·</span>
+                              <span>{duty.shift}</span>
+                            </>
+                          )}
+                          <span>·</span>
+                          <span>
+                            {duty.startedAt} → {duty.endedAt}
+                          </span>
+                        </div>
+                        <div className="text-base font-semibold text-slate-900">
+                          {duty.memberName}{' '}
+                          <span className="text-xs font-normal text-slate-500">({duty.rank})</span>
+                        </div>
+                        <p className="text-sm text-slate-600">{duty.summary}</p>
+                      </div>
+
+                      <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                        <div className="text-xs font-mono tabular-nums text-slate-700">
+                          {duty.durationHours} jam
+                        </div>
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          {duty.dutyState === 'ACTIVE' ? (
+                            <HapticButton
+                              type="button"
+                              haptic="confirm"
+                              disabled={isBusy}
+                              onClick={() => handleCompleteDuty(duty.id)}
+                              className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-medium whitespace-nowrap"
+                            >
+                              Selesaikan Duty
+                            </HapticButton>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 me-1">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Selesai</span>
+                            </span>
+                          )}
+                          <HapticButton
+                            type="button"
+                            haptic="tap"
+                            title="Edit catatan duty"
+                            aria-label={`Edit duty ${duty.memberName}`}
+                            disabled={isBusy}
+                            onClick={() => {
+                              setConfirmDeleteDutyId(null);
+                              setEditingDuty({
+                                id: duty.id,
+                                sector: duty.sector,
+                                shift: duty.shift || 'Shift Pagi',
+                                durationHours: duty.durationHours,
+                                patientsHandled: duty.patientsHandled,
+                                dutyState: duty.dutyState,
+                                summary: duty.summary,
+                              });
+                            }}
+                            className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-900"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </HapticButton>
+                          {isConfirmingDelete ? (
+                            <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleDeleteDuty(duty)}
+                                className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                {isBusy ? '...' : 'Hapus'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteDutyId(null)}
+                                className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <HapticButton
+                              type="button"
+                              haptic="tap"
+                              title="Hapus catatan duty"
+                              aria-label={`Hapus duty ${duty.memberName}`}
+                              disabled={isBusy}
+                              onClick={() => {
+                                setEditingDuty(null);
+                                setConfirmDeleteDutyId(duty.id);
+                              }}
+                              className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </HapticButton>
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -3030,16 +3515,35 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                 ))}
               </select>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-mono text-slate-500">Kode otomatis: {nextSamdCode}</span>
-              <HapticButton
-                type="submit"
-                haptic="confirm"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0B1F3A] text-white text-sm font-medium hover:bg-[#13325c]"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Simpan Anggota ke Struktur</span>
-              </HapticButton>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+              <input
+                type="text"
+                inputMode="numeric"
+                value={newMemberGajiAwal}
+                onChange={(e) => setNewMemberGajiAwal(e.target.value)}
+                placeholder="Gaji Awal (Rp, mis. 3500000)"
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-cyan-600 focus:outline-none"
+              />
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newMemberReqGaji}
+                  onChange={(e) => setNewMemberReqGaji(e.target.checked)}
+                  className="w-4 h-4 accent-cyan-600 rounded"
+                />
+                <span>Centang Req Gaji (Masuk Rekap Gaji)</span>
+              </label>
+              <div className="flex items-center justify-between sm:justify-end gap-3">
+                <span className="text-xs font-mono text-slate-500">Kode: {nextSamdCode}</span>
+                <HapticButton
+                  type="submit"
+                  haptic="confirm"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0B1F3A] text-white text-sm font-medium hover:bg-[#13325c] whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Simpan Anggota</span>
+                </HapticButton>
+              </div>
             </div>
           </form>
 
@@ -3048,7 +3552,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-[#0B1F3A]" />
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Kontrol Status Anggota ({members.length} Personel)
+                  Kontrol Status, Edit &amp; Gaji Anggota ({members.length} Personel)
                 </h3>
               </div>
               <div className="relative w-full sm:w-64">
@@ -3062,34 +3566,295 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
               </div>
             </div>
             <div className="divide-y divide-slate-100">
-              {filteredManualMembers.map((m) => (
-                <div
-                  key={m.id}
-                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div>
-                    <div className="text-sm font-semibold text-slate-900">{m.name}</div>
-                    <div className="text-xs text-slate-500 font-mono">
-                      {m.badgeId} · {m.rank} · {m.division}
-                    </div>
+              {filteredManualMembers.map((m) => {
+                const isEditingThis = editingMember?.id === m.id;
+                const isConfirmingDelete = confirmDeleteMemberId === m.id;
+                const isBusy = savingMemberId === m.id;
+
+                return (
+                  <div key={m.id} className="py-3 space-y-2.5">
+                    {isEditingThis && editingMember ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 bg-slate-50 p-3.5 rounded-lg border border-slate-200 text-xs">
+                        <div className="sm:col-span-2">
+                          <label className="block font-semibold text-slate-600 mb-1">
+                            Nama Anggota
+                          </label>
+                          <input
+                            value={editingMember.name}
+                            onChange={(e) =>
+                              setEditingMember({ ...editingMember, name: e.target.value })
+                            }
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">
+                            Kode Badge
+                          </label>
+                          <input
+                            value={editingMember.badgeId}
+                            onChange={(e) =>
+                              setEditingMember({ ...editingMember, badgeId: e.target.value })
+                            }
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">Status</label>
+                          <select
+                            value={editingMember.status}
+                            onChange={(e) =>
+                              setEditingMember({ ...editingMember, status: e.target.value })
+                            }
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          >
+                            <option value="On Duty">On Duty</option>
+                            <option value="Standby">Standby</option>
+                            <option value="Izin">Izin</option>
+                            <option value="Off Duty">Off Duty</option>
+                            <option value="Belum Masuk EMS">Belum Masuk EMS</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">Pangkat</label>
+                          <input
+                            value={editingMember.rank}
+                            onChange={(e) =>
+                              setEditingMember({ ...editingMember, rank: e.target.value })
+                            }
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">Tier</label>
+                          <select
+                            value={editingMember.rankTier}
+                            onChange={(e) =>
+                              setEditingMember({
+                                ...editingMember,
+                                rankTier: e.target.value as MemberRankTier,
+                              })
+                            }
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          >
+                            <option value="command">Jajaran Komando</option>
+                            <option value="specialist">Dokter &amp; Spesialis</option>
+                            <option value="paramedic">Perawat &amp; EMS</option>
+                          </select>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block font-semibold text-slate-600 mb-1">Divisi</label>
+                          <input
+                            value={editingMember.division}
+                            onChange={(e) =>
+                              setEditingMember({ ...editingMember, division: e.target.value })
+                            }
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">
+                            Gaji Awal (Rp)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step={50000}
+                            value={editingMember.gajiAwalNum}
+                            onChange={(e) =>
+                              setEditingMember({
+                                ...editingMember,
+                                gajiAwalNum: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">
+                            Bonus (Rp)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step={50000}
+                            value={editingMember.bonusNum}
+                            onChange={(e) =>
+                              setEditingMember({
+                                ...editingMember,
+                                bonusNum: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-600 mb-1">
+                            Potongan (Rp)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step={50000}
+                            value={editingMember.potonganNum}
+                            onChange={(e) =>
+                              setEditingMember({
+                                ...editingMember,
+                                potonganNum: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                          />
+                        </div>
+                        <div className="flex flex-col justify-end">
+                          <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer pb-1.5">
+                            <input
+                              type="checkbox"
+                              checked={editingMember.reqGaji}
+                              onChange={(e) =>
+                                setEditingMember({ ...editingMember, reqGaji: e.target.checked })
+                              }
+                              className="w-4 h-4 accent-emerald-600 rounded"
+                            />
+                            <span>Req Gaji</span>
+                          </label>
+                        </div>
+                        <div className="sm:col-span-4 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200">
+                          <span className="font-mono text-slate-700">
+                            Estimasi Total Gaji:{' '}
+                            <strong className="text-emerald-700">
+                              {formatRupiah(
+                                Math.max(
+                                  0,
+                                  editingMember.gajiAwalNum +
+                                    editingMember.bonusNum -
+                                    editingMember.potonganNum
+                                )
+                              )}
+                            </strong>
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setEditingMember(null)}
+                              className="px-3 py-1 rounded border border-slate-300 bg-white text-slate-600 text-xs font-medium cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={handleSaveEditMember}
+                              className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              {isBusy ? 'Menyimpan...' : 'Simpan Perubahan'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-slate-900">{m.name}</span>
+                            <span className="text-xs font-mono font-semibold text-emerald-700 tabular-nums">
+                              {m.totalSalary || formatRupiah(m.totalSalaryNum ?? 0)}
+                            </span>
+                            <span
+                              className={`text-[11px] font-mono ${
+                                m.reqGaji ? 'text-cyan-700' : 'text-slate-400'
+                              }`}
+                            >
+                              {m.reqGaji ? '· Req Gaji ✓' : '· Belum Req Gaji'}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-500 font-mono">
+                            {m.badgeId} · {m.rank} · {m.division}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <select
+                            aria-label={`Status tugas ${m.name}`}
+                            disabled={isBusy}
+                            value={m.status}
+                            onChange={(e) => handleUpdateMemberStatus(m.id, e.target.value)}
+                            className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800"
+                          >
+                            <option value="On Duty">On Duty</option>
+                            <option value="Standby">Standby</option>
+                            <option value="Izin">Izin</option>
+                            <option value="Off Duty">Off Duty</option>
+                            <option value="Belum Masuk EMS">Belum Masuk EMS</option>
+                          </select>
+                          <HapticButton
+                            type="button"
+                            haptic="tap"
+                            title="Edit data & gaji anggota"
+                            aria-label={`Edit anggota ${m.name}`}
+                            disabled={isBusy}
+                            onClick={() => {
+                              setConfirmDeleteMemberId(null);
+                              setEditingMember({
+                                id: m.id,
+                                name: m.name,
+                                badgeId: m.badgeId,
+                                rank: m.rank,
+                                rankTier: m.rankTier,
+                                division: m.division,
+                                status: m.status,
+                                reqGaji: Boolean(m.reqGaji),
+                                gajiAwalNum: m.gajiAwalNum ?? m.totalSalaryNum ?? 0,
+                                bonusNum: m.bonusNum ?? 0,
+                                potonganNum: m.potonganNum ?? 0,
+                              });
+                            }}
+                            className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-900"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </HapticButton>
+                          {isConfirmingDelete ? (
+                            <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleDeleteMember(m)}
+                                className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                {isBusy ? '...' : 'Hapus'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteMemberId(null)}
+                                className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <HapticButton
+                              type="button"
+                              haptic="tap"
+                              title="Hapus anggota"
+                              aria-label={`Hapus anggota ${m.name}`}
+                              disabled={isBusy}
+                              onClick={() => {
+                                setEditingMember(null);
+                                setConfirmDeleteMemberId(m.id);
+                              }}
+                              className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </HapticButton>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                    <select
-                      aria-label={`Status tugas ${m.name}`}
-                      value={m.status}
-                      onChange={(e) => handleUpdateMemberStatus(m.id, e.target.value)}
-                      className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800"
-                    >
-                      <option value="On Duty">On Duty</option>
-                      <option value="Standby">Standby</option>
-                      <option value="Izin">Izin</option>
-                      <option value="Off Duty">Off Duty</option>
-                      <option value="Belum Masuk EMS">Belum Masuk EMS</option>
-                    </select>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -3645,23 +4410,132 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
               <p className="text-sm text-slate-500">Belum ada catatan izin atau cuti.</p>
             ) : (
               <div className="divide-y divide-slate-100">
-                {excusedRequests.map((req) => (
-                  <div
-                    key={req.id}
-                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                  >
-                    <div>
-                      <div className="text-sm font-semibold text-slate-900">{req.memberName}</div>
-                      <div className="text-xs text-slate-500 font-mono">
-                        {req.badgeId} · {req.rank} · {req.date}
-                      </div>
-                      <div className="text-xs text-slate-600 mt-1">{req.notes}</div>
+                {excusedRequests.map((req) => {
+                  const isEditingThis = editingIzin?.id === req.id;
+                  const isConfirmingDelete = confirmDeleteIzinId === req.id;
+                  const isBusy = savingIzinId === req.id;
+
+                  return (
+                    <div key={req.id} className="py-3 space-y-2">
+                      {isEditingThis && editingIzin ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs">
+                          <select
+                            value={editingIzin.status}
+                            onChange={(e) =>
+                              setEditingIzin({
+                                ...editingIzin,
+                                status: e.target.value as AttendanceStatus,
+                              })
+                            }
+                            className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                          >
+                            <option value="IZIN">IZIN</option>
+                            <option value="CUTI">CUTI</option>
+                            <option value="HADIR">HADIR (Ubah ke Hadir)</option>
+                            <option value="TERLAMBAT">TERLAMBAT</option>
+                            <option value="ABSEN">ABSEN</option>
+                          </select>
+                          <input
+                            value={editingIzin.notes}
+                            onChange={(e) =>
+                              setEditingIzin({ ...editingIzin, notes: e.target.value })
+                            }
+                            placeholder="Catatan / alasan izin..."
+                            className="sm:col-span-3 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                          <div className="sm:col-span-4 flex justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setEditingIzin(null)}
+                              className="px-3 py-1 rounded border border-slate-300 bg-white text-slate-600 text-xs cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={handleSaveEditIzin}
+                              className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              {isBusy ? 'Menyimpan...' : 'Simpan'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-semibold text-slate-900">
+                              {req.memberName}
+                            </div>
+                            <div className="text-xs text-slate-500 font-mono">
+                              {req.badgeId} · {req.rank} · {req.date}
+                            </div>
+                            <div className="text-xs text-slate-600 mt-1">{req.notes}</div>
+                          </div>
+                          <div className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+                            <span className="text-xs font-mono font-semibold text-amber-700 me-1">
+                              {req.status}
+                            </span>
+                            <HapticButton
+                              type="button"
+                              haptic="tap"
+                              title="Edit catatan izin"
+                              aria-label={`Edit izin ${req.memberName}`}
+                              disabled={isBusy}
+                              onClick={() => {
+                                setConfirmDeleteIzinId(null);
+                                setEditingIzin({
+                                  id: req.id,
+                                  status: req.status,
+                                  notes: req.notes,
+                                });
+                              }}
+                              className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-900"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </HapticButton>
+                            {isConfirmingDelete ? (
+                              <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleDeleteIzin(req)}
+                                  className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  {isBusy ? '...' : 'Hapus'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => setConfirmDeleteIzinId(null)}
+                                  className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            ) : (
+                              <HapticButton
+                                type="button"
+                                haptic="tap"
+                                title="Hapus catatan izin"
+                                aria-label={`Hapus izin ${req.memberName}`}
+                                disabled={isBusy}
+                                onClick={() => {
+                                  setEditingIzin(null);
+                                  setConfirmDeleteIzinId(req.id);
+                                }}
+                                className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </HapticButton>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <span className="text-xs font-mono font-semibold text-amber-700 shrink-0">
-                      {req.status}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -3930,8 +4804,8 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-3 text-end">
-                          <div className="inline-flex items-center justify-end gap-1.5">
+                        <td className="py-3 px-3 text-end whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                             {isEditing ? (
                               <>
                                 <button
@@ -4439,7 +5313,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                             {pos.rankOffered} · Kuota {pos.quota} · {pos.requirements}
                           </div>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
                           <HapticButton
                             type="button"
                             haptic="tap"
@@ -5406,11 +6280,45 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       {/* TAB 8: LOG AKTIVITAS */}
       {activeTab === 'log_aktivitas' && (
         <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <h3 className="text-sm font-semibold text-slate-900">
               Log Aktivitas Komando Portal Atasan
             </h3>
-            <span className="text-xs font-mono text-slate-500">{activityLogs.length} ENTITIES</span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-mono text-slate-500">{activityLogs.length} ENTITIES</span>
+              {activityLogs.length > 0 && (
+                confirmClearLogs ? (
+                  <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-xs">
+                    <button
+                      type="button"
+                      disabled={savingLogId === 'ALL'}
+                      onClick={handleClearActivityLogs}
+                      className="px-2 py-0.5 rounded bg-rose-600 text-white font-semibold cursor-pointer"
+                    >
+                      {savingLogId === 'ALL' ? '...' : 'Bersihkan'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingLogId === 'ALL'}
+                      onClick={() => setConfirmClearLogs(false)}
+                      className="px-1.5 py-0.5 text-slate-600 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                ) : (
+                  <HapticButton
+                    type="button"
+                    haptic="tap"
+                    onClick={() => setConfirmClearLogs(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Bersihkan Log</span>
+                  </HapticButton>
+                )
+              )}
+            </div>
           </div>
           <div className="divide-y divide-slate-100">
             {activityLogs.map((log) => (
@@ -5422,9 +6330,22 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                   <div className="text-sm font-semibold text-slate-900">{log.action}</div>
                   <div className="text-xs text-slate-600 mt-0.5">{log.detail}</div>
                 </div>
-                <div className="text-xs font-mono text-slate-500 sm:text-right shrink-0 tabular-nums">
-                  <div>{log.actor}</div>
-                  <div>{new Date(log.timestamp).toLocaleString()}</div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="text-xs font-mono text-slate-500 sm:text-right tabular-nums">
+                    <div>{log.actor}</div>
+                    <div>{new Date(log.timestamp).toLocaleString()}</div>
+                  </div>
+                  <HapticButton
+                    type="button"
+                    haptic="tap"
+                    title="Hapus log ini"
+                    aria-label={`Hapus log ${log.action}`}
+                    disabled={savingLogId === log.id}
+                    onClick={() => handleDeleteActivityLog(log.id)}
+                    className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </HapticButton>
                 </div>
               </div>
             ))}

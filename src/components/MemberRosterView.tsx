@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { LayoutGrid, List, Search, Shield } from 'lucide-react';
+import { Banknote, CheckCircle2, LayoutGrid, List, Search, Shield, X } from 'lucide-react';
 import type { DepartmentMember, MemberRankTier } from '../types/medical';
 import type { TranslationBundle } from '../i18n/translations';
 import { HapticButton } from './HapticButton';
@@ -10,12 +10,36 @@ interface MemberRosterViewProps {
   t: TranslationBundle;
 }
 
+function getMemberTotalSalary(m: DepartmentMember): number {
+  if (typeof m.totalSalaryNum === 'number' && Number.isFinite(m.totalSalaryNum)) {
+    return m.totalSalaryNum;
+  }
+  if (typeof m.gajiAwalNum === 'number' && Number.isFinite(m.gajiAwalNum)) {
+    return Math.max(0, m.gajiAwalNum + (m.bonusNum ?? 0) - (m.potonganNum ?? 0));
+  }
+  if (m.totalSalary) {
+    const digits = m.totalSalary.replace(/[^\d]/g, '');
+    if (digits) return Number(digits) || 0;
+  }
+  return 0;
+}
+
+function formatRupiah(value: number): string {
+  const rounded = Math.round(value || 0);
+  if (rounded < 0) return `-Rp${Math.abs(rounded).toLocaleString('id-ID')}`;
+  return `Rp${rounded.toLocaleString('id-ID')}`;
+}
+
 export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
   members,
   t,
 }) => {
   const [tierFilter, setTierFilter] = useState<'all' | MemberRankTier>('all');
   const [rankFilter, setRankFilter] = useState<string>('ALL');
+  const [salaryFilter, setSalaryFilter] = useState<'all' | 'req_gaji' | 'belum_req'>('all');
+  const [attendanceFilter, setAttendanceFilter] = useState<
+    'all' | 'has_duty' | 'has_izin' | 'has_alpa'
+  >('all');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('table');
   const [query, setQuery] = useState('');
 
@@ -36,21 +60,117 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
     };
   }, [members]);
 
+  const overallAttendanceSummary = useMemo(() => {
+    let totalDuty = 0;
+    let totalIzin = 0;
+    let totalAlpa = 0;
+    let membersWithDuty = 0;
+    let membersWithIzin = 0;
+    let membersWithAlpa = 0;
+    for (const m of members) {
+      const duty = m.dutyCount ?? 0;
+      const izin = m.cutiCount ?? 0;
+      const alpa = m.absenCount ?? 0;
+      totalDuty += duty;
+      totalIzin += izin;
+      totalAlpa += alpa;
+      if (duty > 0) membersWithDuty += 1;
+      if (izin > 0) membersWithIzin += 1;
+      if (alpa > 0) membersWithAlpa += 1;
+    }
+    return {
+      totalDuty,
+      totalIzin,
+      totalAlpa,
+      membersWithDuty,
+      membersWithIzin,
+      membersWithAlpa,
+    };
+  }, [members]);
+
+  const overallSalarySummary = useMemo(() => {
+    const reqGajiMembers = members.filter((m) => m.reqGaji);
+    const totalReqGaji = reqGajiMembers.reduce((sum, m) => sum + getMemberTotalSalary(m), 0);
+    const totalAllRoster = members.reduce((sum, m) => sum + getMemberTotalSalary(m), 0);
+    return {
+      reqGajiCount: reqGajiMembers.length,
+      belumReqCount: Math.max(0, members.length - reqGajiMembers.length),
+      totalReqGaji,
+      totalAllRoster,
+    };
+  }, [members]);
+
   const filteredMembers = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const numericQ = q.replace(/[^\d]/g, '');
     return members.filter((m) => {
       if (tierFilter !== 'all' && m.rankTier !== tierFilter) return false;
       if (rankFilter !== 'ALL' && m.rank !== rankFilter) return false;
+      if (salaryFilter === 'req_gaji' && !m.reqGaji) return false;
+      if (salaryFilter === 'belum_req' && m.reqGaji) return false;
+      const duty = m.dutyCount ?? 0;
+      const izin = m.cutiCount ?? 0;
+      const alpa = m.absenCount ?? 0;
+      if (attendanceFilter === 'has_duty' && duty <= 0) return false;
+      if (attendanceFilter === 'has_izin' && izin <= 0) return false;
+      if (attendanceFilter === 'has_alpa' && alpa <= 0) return false;
       if (!q) return true;
+      const salaryNum = getMemberTotalSalary(m);
+      const salaryText = (m.totalSalary || formatRupiah(salaryNum)).toLowerCase();
+      const reqLabel = m.reqGaji ? 'sudah req gaji' : 'belum req gaji';
+      const attendanceText = `duty ${duty} izin ${izin} cuti ${izin} alpa ${alpa} absen ${alpa}`;
       return (
         m.name.toLowerCase().includes(q) ||
         m.rank.toLowerCase().includes(q) ||
         m.badgeId.toLowerCase().includes(q) ||
-        m.division.toLowerCase().includes(q)
+        m.division.toLowerCase().includes(q) ||
+        m.specialty.toLowerCase().includes(q) ||
+        salaryText.includes(q) ||
+        reqLabel.includes(q) ||
+        attendanceText.includes(q) ||
+        (numericQ.length >= 4 && String(salaryNum).includes(numericQ))
       );
     });
-  }, [members, query, rankFilter, tierFilter]);
+  }, [attendanceFilter, members, query, rankFilter, salaryFilter, tierFilter]);
 
+  const filteredAttendanceSummary = useMemo(() => {
+    let duty = 0;
+    let izin = 0;
+    let alpa = 0;
+    for (const m of filteredMembers) {
+      duty += m.dutyCount ?? 0;
+      izin += m.cutiCount ?? 0;
+      alpa += m.absenCount ?? 0;
+    }
+    return { duty, izin, alpa };
+  }, [filteredMembers]);
+
+  const filteredSalarySummary = useMemo(() => {
+    const totalSalary = filteredMembers.reduce((sum, m) => sum + getMemberTotalSalary(m), 0);
+    const reqGajiFiltered = filteredMembers.filter((m) => m.reqGaji);
+    const totalReqGajiFiltered = reqGajiFiltered.reduce(
+      (sum, m) => sum + getMemberTotalSalary(m),
+      0
+    );
+    const gajiAwal = filteredMembers.reduce((sum, m) => sum + (m.gajiAwalNum ?? 0), 0);
+    const bonus = filteredMembers.reduce((sum, m) => sum + (m.bonusNum ?? 0), 0);
+    const potongan = filteredMembers.reduce((sum, m) => sum + (m.potonganNum ?? 0), 0);
+    return {
+      totalSalary,
+      reqGajiCount: reqGajiFiltered.length,
+      totalReqGajiFiltered,
+      gajiAwal,
+      bonus,
+      potongan,
+    };
+  }, [filteredMembers]);
+
+  const hasActiveFilter =
+    tierFilter !== 'all' ||
+    rankFilter !== 'ALL' ||
+    salaryFilter !== 'all' ||
+    attendanceFilter !== 'all' ||
+    query.trim() !== '';
 
   const tierTabs: Array<{ id: 'all' | MemberRankTier; label: string }> = [
     { id: 'all', label: `${t.members.filterAll} (${counts.total})` },
@@ -97,9 +217,150 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
         </div>
       </div>
 
+      {/* Rekapitulasi Duty, Izin & Alpa Anggota */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-medium text-slate-600">Total Duty Anggota</div>
+            <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+              {overallAttendanceSummary.membersWithDuty} personel tercatat duty
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-2xl font-mono font-bold tabular-nums text-emerald-700">
+              {filteredAttendanceSummary.duty}
+            </div>
+            {hasActiveFilter && (
+              <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                dari {overallAttendanceSummary.totalDuty} total
+              </div>
+            )}
+          </div>
+        </div>
 
-      {/* Filter Segmented Bar, Rank Filter, View Toggle & Search */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="rounded-xl border border-sky-200/80 bg-sky-50/40 p-4 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-medium text-slate-600">Total Izin Anggota</div>
+            <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+              {overallAttendanceSummary.membersWithIzin} personel pernah izin
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-2xl font-mono font-bold tabular-nums text-sky-700">
+              {filteredAttendanceSummary.izin}
+            </div>
+            {hasActiveFilter && (
+              <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                dari {overallAttendanceSummary.totalIzin} total
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-rose-200/80 bg-rose-50/40 p-4 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-medium text-slate-600">Total Alpa Anggota</div>
+            <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+              {overallAttendanceSummary.membersWithAlpa} personel tercatat alpa
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-2xl font-mono font-bold tabular-nums text-rose-700">
+              {filteredAttendanceSummary.alpa}
+            </div>
+            {hasActiveFilter && (
+              <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                dari {overallAttendanceSummary.totalAlpa} total
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Pencarian & Rekapitulasi Total Gaji Anggota */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <Banknote className="w-4 h-4 text-emerald-700 shrink-0" />
+            <h3 className="text-sm font-semibold text-slate-900">
+              Pencarian &amp; Rekapitulasi Total Gaji Anggota
+            </h3>
+          </div>
+          {hasActiveFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('tap');
+                setTierFilter('all');
+                setRankFilter('ALL');
+                setSalaryFilter('all');
+                setAttendanceFilter('all');
+                setQuery('');
+              }}
+              className="inline-flex items-center gap-1 text-xs font-medium text-cyan-700 hover:text-cyan-900 cursor-pointer w-fit"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Reset Pencarian &amp; Filter</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-3.5">
+            <div className="text-xs text-slate-600">Total Gaji (Req Gaji Terverifikasi)</div>
+            <div className="text-xl font-mono font-bold tabular-nums text-emerald-700 mt-1">
+              {formatRupiah(overallSalarySummary.totalReqGaji)}
+            </div>
+            <div className="text-[11px] font-mono text-slate-500 mt-1 tabular-nums">
+              {overallSalarySummary.reqGajiCount} dari {counts.total} anggota centang Req Gaji
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5">
+            <div className="text-xs text-slate-600">Total Gaji Seluruh Anggota</div>
+            <div className="text-xl font-mono font-bold tabular-nums text-[#0B1F3A] mt-1">
+              {formatRupiah(overallSalarySummary.totalAllRoster)}
+            </div>
+            <div className="text-[11px] font-mono text-slate-500 mt-1 tabular-nums">
+              Akumulasi {counts.total} personel di Struktur
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-cyan-200/80 bg-cyan-50/40 p-3.5">
+            <div className="text-xs text-slate-600">
+              Total Gaji ({hasActiveFilter ? 'Hasil Pencarian' : 'Semua Tampil'})
+            </div>
+            <div className="text-xl font-mono font-bold tabular-nums text-cyan-800 mt-1">
+              {formatRupiah(filteredSalarySummary.totalSalary)}
+            </div>
+            <div className="text-[11px] font-mono text-slate-500 mt-1 tabular-nums">
+              {filteredMembers.length} anggota · Req Gaji:{' '}
+              {formatRupiah(filteredSalarySummary.totalReqGajiFiltered)}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-white p-3.5">
+            <div className="text-xs text-slate-600">Komponen Gaji (Filter Aktif)</div>
+            <div className="mt-1.5 space-y-1 text-xs font-mono tabular-nums">
+              <div className="flex items-center justify-between text-slate-700">
+                <span>Gaji Awal</span>
+                <span className="font-semibold">{formatRupiah(filteredSalarySummary.gajiAwal)}</span>
+              </div>
+              <div className="flex items-center justify-between text-emerald-700">
+                <span>Bonus</span>
+                <span className="font-semibold">+{formatRupiah(filteredSalarySummary.bonus)}</span>
+              </div>
+              <div className="flex items-center justify-between text-rose-600">
+                <span>Potongan</span>
+                <span className="font-semibold">-{formatRupiah(filteredSalarySummary.potongan)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Filter Segmented Bar, Rank Filter, Req Gaji Filter, Kehadiran Filter, View Toggle & Search */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
           {tierTabs.map((tab) => {
             const active = tierFilter === tab.id;
@@ -138,13 +399,44 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
             ))}
           </select>
 
+          <select
+            aria-label="Filter Status Req Gaji"
+            value={salaryFilter}
+            onChange={(e) => {
+              triggerHaptic('tap');
+              setSalaryFilter(e.target.value as 'all' | 'req_gaji' | 'belum_req');
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-cyan-600 focus:outline-none"
+          >
+            <option value="all">Semua Gaji ({counts.total})</option>
+            <option value="req_gaji">Sudah Req Gaji ({overallSalarySummary.reqGajiCount})</option>
+            <option value="belum_req">Belum Req Gaji ({overallSalarySummary.belumReqCount})</option>
+          </select>
+
+          <select
+            aria-label="Filter Duty Izin Alpa"
+            value={attendanceFilter}
+            onChange={(e) => {
+              triggerHaptic('tap');
+              setAttendanceFilter(
+                e.target.value as 'all' | 'has_duty' | 'has_izin' | 'has_alpa'
+              );
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-cyan-600 focus:outline-none"
+          >
+            <option value="all">Semua Kehadiran</option>
+            <option value="has_duty">Ada Duty ({overallAttendanceSummary.membersWithDuty})</option>
+            <option value="has_izin">Ada Izin ({overallAttendanceSummary.membersWithIzin})</option>
+            <option value="has_alpa">Ada Alpa ({overallAttendanceSummary.membersWithAlpa})</option>
+          </select>
+
           <div className="relative w-full sm:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={t.members.searchPlaceholder}
+              placeholder="Cari nama, ID, pangkat, atau gaji..."
               className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-cyan-600 focus:outline-none"
             />
           </div>
@@ -175,70 +467,202 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
       </div>
 
       {/* Table or Card Grid */}
-      {viewMode === 'table' ? (
+      {filteredMembers.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+          Tidak ada anggota yang cocok dengan pencarian atau filter saat ini.
+        </div>
+      ) : viewMode === 'table' ? (
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
           <table className="w-full text-start border-collapse text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                <th className="py-3 px-4 text-start">ID</th>
-                <th className="py-3 px-4 text-start">{t.members.colName}</th>
-                <th className="py-3 px-4 text-start">{t.members.colRank}</th>
-                <th className="py-3 px-4 text-start">{t.members.colDivision}</th>
-                <th className="py-3 px-4 text-start">{t.members.colSpecialty}</th>
+                <th className="py-3 px-3.5 text-start">ID</th>
+                <th className="py-3 px-3.5 text-start">{t.members.colName}</th>
+                <th className="py-3 px-3.5 text-start">{t.members.colRank}</th>
+                <th className="py-3 px-3.5 text-start">{t.members.colDivision}</th>
+                <th className="py-3 px-3.5 text-start">{t.members.colSpecialty}</th>
+                <th className="py-3 px-3 text-center whitespace-nowrap">Duty</th>
+                <th className="py-3 px-3 text-center whitespace-nowrap">Izin</th>
+                <th className="py-3 px-3 text-center whitespace-nowrap">Alpa</th>
+                <th className="py-3 px-3.5 text-start whitespace-nowrap">Req Gaji</th>
+                <th className="py-3 px-3.5 text-end whitespace-nowrap">Total Gaji</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredMembers.map((member) => (
-                <tr
-                  key={member.id}
-                  onClick={() => triggerHaptic('tap')}
-                  className="hover:bg-slate-50/80 cursor-pointer"
-                >
-                  <td className="py-3 px-4 font-mono text-xs tabular-nums text-slate-500 whitespace-nowrap">
-                    {member.badgeId}
-                  </td>
-                  <td className="py-3 px-4 font-semibold text-[#0B1F3A]">{member.name}</td>
-                  <td className="py-3 px-4">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-800">
-                      <Shield className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
-                      <span>{member.rank}</span>
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 text-xs text-slate-600">{member.division}</td>
-                  <td className="py-3 px-4 text-xs text-slate-500">{member.specialty}</td>
-                </tr>
-              ))}
+              {filteredMembers.map((member) => {
+                const salaryNum = getMemberTotalSalary(member);
+                const hasAdjustment = Boolean(member.bonusNum) || Boolean(member.potonganNum);
+                const dutyVal = member.dutyCount ?? 0;
+                const izinVal = member.cutiCount ?? 0;
+                const alpaVal = member.absenCount ?? 0;
+                return (
+                  <tr
+                    key={member.id}
+                    onClick={() => triggerHaptic('tap')}
+                    className="hover:bg-slate-50/80 cursor-pointer"
+                  >
+                    <td className="py-3 px-3.5 font-mono text-xs tabular-nums text-slate-500 whitespace-nowrap">
+                      {member.badgeId}
+                    </td>
+                    <td className="py-3 px-3.5 font-semibold text-[#0B1F3A]">{member.name}</td>
+                    <td className="py-3 px-3.5">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-800">
+                        <Shield className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
+                        <span>{member.rank}</span>
+                      </span>
+                    </td>
+                    <td className="py-3 px-3.5 text-xs text-slate-600">{member.division}</td>
+                    <td className="py-3 px-3.5 text-xs text-slate-500">{member.specialty}</td>
+                    <td className="py-3 px-3 text-center font-mono text-xs tabular-nums whitespace-nowrap">
+                      <span
+                        className={
+                          dutyVal > 0 ? 'font-semibold text-emerald-700' : 'text-slate-400'
+                        }
+                      >
+                        {dutyVal}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-center font-mono text-xs tabular-nums whitespace-nowrap">
+                      <span
+                        className={izinVal > 0 ? 'font-semibold text-sky-700' : 'text-slate-400'}
+                      >
+                        {izinVal}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-center font-mono text-xs tabular-nums whitespace-nowrap">
+                      <span
+                        className={alpaVal > 0 ? 'font-semibold text-rose-700' : 'text-slate-400'}
+                      >
+                        {alpaVal}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3.5 text-xs font-mono whitespace-nowrap">
+                      {member.reqGaji ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Sudah</span>
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">Belum</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3.5 text-end font-mono tabular-nums whitespace-nowrap">
+                      <div className="font-semibold text-slate-900">
+                        {formatRupiah(salaryNum)}
+                      </div>
+                      {hasAdjustment && (
+                        <div className="text-[11px] text-slate-500">
+                          {member.bonusNum ? `+${formatRupiah(member.bonusNum)} ` : ''}
+                          {member.potonganNum ? `-${formatRupiah(member.potonganNum)}` : ''}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-semibold text-slate-900">
+                <td colSpan={5} className="py-3 px-3.5">
+                  Total ({filteredMembers.length} Anggota Ditampilkan)
+                </td>
+                <td className="py-3 px-3 text-center font-mono font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                  {filteredAttendanceSummary.duty}
+                </td>
+                <td className="py-3 px-3 text-center font-mono font-bold text-sky-700 tabular-nums whitespace-nowrap">
+                  {filteredAttendanceSummary.izin}
+                </td>
+                <td className="py-3 px-3 text-center font-mono font-bold text-rose-700 tabular-nums whitespace-nowrap">
+                  {filteredAttendanceSummary.alpa}
+                </td>
+                <td className="py-3 px-3.5 font-mono text-emerald-700 whitespace-nowrap">
+                  {filteredSalarySummary.reqGajiCount} Req Gaji
+                </td>
+                <td className="py-3 px-3.5 text-end font-mono font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                  {formatRupiah(filteredSalarySummary.totalSalary)}
+                </td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredMembers.map((member) => (
-            <div
-              key={member.id}
-              onClick={() => triggerHaptic('tap')}
-              className="cursor-pointer rounded-xl border border-slate-200 bg-white p-5 hover:border-cyan-600/60 transition-colors flex flex-col justify-between gap-4"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2 text-xs font-mono text-slate-500 tabular-nums">
-                  <span>{member.badgeId}</span>
-                  <span className="inline-flex items-center gap-1 text-cyan-700 font-semibold">
-                    <Shield className="w-3.5 h-3.5" />
-                    <span>{member.rank}</span>
-                  </span>
+          {filteredMembers.map((member) => {
+            const salaryNum = getMemberTotalSalary(member);
+            const dutyVal = member.dutyCount ?? 0;
+            const izinVal = member.cutiCount ?? 0;
+            const alpaVal = member.absenCount ?? 0;
+            return (
+              <div
+                key={member.id}
+                onClick={() => triggerHaptic('tap')}
+                className="cursor-pointer rounded-xl border border-slate-200 bg-white p-5 hover:border-cyan-600/60 transition-colors flex flex-col justify-between gap-4"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 text-xs font-mono text-slate-500 tabular-nums">
+                    <span>{member.badgeId}</span>
+                    <span className="inline-flex items-center gap-1 text-cyan-700 font-semibold">
+                      <Shield className="w-3.5 h-3.5" />
+                      <span>{member.rank}</span>
+                    </span>
+                  </div>
+                  <h3 className="text-base font-semibold text-[#0B1F3A] mt-2">{member.name}</h3>
+                  <p className="text-xs font-medium text-slate-700 mt-1">{member.division}</p>
+                  <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{member.specialty}</p>
                 </div>
-                <h3 className="text-base font-semibold text-[#0B1F3A] mt-2">{member.name}</h3>
-                <p className="text-xs font-medium text-slate-700 mt-1">{member.division}</p>
-                <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{member.specialty}</p>
-              </div>
 
-              <div className="border-t border-slate-100 pt-3 flex items-center justify-end text-xs text-slate-500 font-mono">
-                <span>{member.languages}</span>
+                <div className="space-y-3">
+                  <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 text-center font-mono">
+                    <div>
+                      <div className="text-[11px] text-slate-500">Duty</div>
+                      <div
+                        className={`text-sm font-semibold tabular-nums ${
+                          dutyVal > 0 ? 'text-emerald-700' : 'text-slate-500'
+                        }`}
+                      >
+                        {dutyVal}
+                      </div>
+                    </div>
+                    <div className="border-x border-slate-200/80">
+                      <div className="text-[11px] text-slate-500">Izin</div>
+                      <div
+                        className={`text-sm font-semibold tabular-nums ${
+                          izinVal > 0 ? 'text-sky-700' : 'text-slate-500'
+                        }`}
+                      >
+                        {izinVal}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">Alpa</div>
+                      <div
+                        className={`text-sm font-semibold tabular-nums ${
+                          alpaVal > 0 ? 'text-rose-700' : 'text-slate-500'
+                        }`}
+                      >
+                        {alpaVal}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-slate-100 pt-3 flex items-center justify-between gap-2 text-xs font-mono">
+                    <div>
+                      <span className="font-semibold text-emerald-700 tabular-nums">
+                        {formatRupiah(salaryNum)}
+                      </span>
+                      <span className={`ms-2 ${member.reqGaji ? 'text-cyan-700' : 'text-slate-400'}`}>
+                        {member.reqGaji ? '· Req Gaji ✓' : '· Belum Req'}
+                      </span>
+                    </div>
+                    <span className="text-slate-500">{member.languages}</span>
+                  </div>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>
   );
 };
+

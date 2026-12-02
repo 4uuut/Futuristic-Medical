@@ -144,6 +144,9 @@ export default function App() {
   });
   const [activeSupervisor, setActiveSupervisor] = useState<string | null>(null);
   const [supervisorTab, setSupervisorTab] = useState<DashboardTab>('rekap_realtime');
+  const lastSiteConfigTsRef = useRef<number>(0);
+  const lastPublicHubTsRef = useRef<number>(0);
+  const lastMembersSyncTsRef = useRef<number>(0);
 
   const t = TRANSLATIONS[language];
 
@@ -155,6 +158,30 @@ export default function App() {
   useEffect(() => {
     setGlobalHapticMode(hapticMode);
   }, [hapticMode]);
+
+  const applySiteConfigIfFresher = useCallback((cfg: SiteConfigOverride, tsOverride?: number) => {
+    const incomingTs = tsOverride ?? (cfg.updatedAt ? Date.parse(cfg.updatedAt) || Date.now() : Date.now());
+    if (incomingTs >= lastSiteConfigTsRef.current) {
+      lastSiteConfigTsRef.current = incomingTs;
+      setSiteConfig(cfg);
+    }
+  }, []);
+
+  const applyPublicHubIfFresher = useCallback((hub: PublicInfoHubData, tsOverride?: number) => {
+    const incomingTs = tsOverride ?? (hub.updatedAt ? Date.parse(hub.updatedAt) || Date.now() : Date.now());
+    if (incomingTs >= lastPublicHubTsRef.current) {
+      lastPublicHubTsRef.current = incomingTs;
+      setPublicHub(hub);
+    }
+  }, []);
+
+  const applyMembersIfFresher = useCallback((list: DepartmentMember[], tsOverride?: number) => {
+    const incomingTs = tsOverride ?? Date.now();
+    if (incomingTs >= lastMembersSyncTsRef.current) {
+      lastMembersSyncTsRef.current = incomingTs;
+      setMembers(list);
+    }
+  }, []);
 
   // Initial load + Live Real-Time SSE Sync for records, members, and website info overrides
   useEffect(() => {
@@ -178,7 +205,7 @@ export default function App() {
       .then((res) => res.json())
       .then((data) => {
         if (active && Array.isArray(data.members)) {
-          setMembers(data.members);
+          applyMembersIfFresher(data.members, Date.now());
         }
       })
       .catch((err) => {
@@ -189,7 +216,7 @@ export default function App() {
       .then((res) => res.json())
       .then((data) => {
         if (active && data.siteConfig) {
-          setSiteConfig(data.siteConfig);
+          applySiteConfigIfFresher(data.siteConfig);
         }
       })
       .catch(() => {});
@@ -198,7 +225,7 @@ export default function App() {
       .then((res) => res.json())
       .then((data) => {
         if (active && data.publicHub) {
-          setPublicHub(data.publicHub);
+          applyPublicHubIfFresher(data.publicHub);
         }
       })
       .catch(() => {});
@@ -210,20 +237,35 @@ export default function App() {
     eventSource.onmessage = (event) => {
       try {
         const parsed = JSON.parse(event.data) as SyncEvent;
+        const eventTs = parsed.timestamp ? Date.parse(parsed.timestamp) || 0 : 0;
         if (parsed.type === 'connected') {
           setSseConnected(true);
         }
         if (parsed.siteConfig) {
-          setSiteConfig(parsed.siteConfig);
+          if (parsed.type !== 'connected' || lastSiteConfigTsRef.current === 0) {
+            applySiteConfigIfFresher(parsed.siteConfig);
+          }
         }
         if (parsed.publicHub) {
-          setPublicHub(parsed.publicHub);
+          if (parsed.type !== 'connected' || lastPublicHubTsRef.current === 0) {
+            applyPublicHubIfFresher(parsed.publicHub);
+          }
         }
         if (Array.isArray(parsed.members)) {
-          setMembers(parsed.members);
+          if (parsed.type === 'members_updated') {
+            applyMembersIfFresher(parsed.members, eventTs || Date.now());
+          } else if (parsed.type === 'connected' && lastMembersSyncTsRef.current === 0) {
+            applyMembersIfFresher(parsed.members, eventTs || Date.now());
+          }
         }
         if (Array.isArray(parsed.patients)) {
-          setPatients(parsed.patients);
+          if (parsed.type !== 'connected' || parsed.patients.length > 0) {
+            setPatients((prev) =>
+              parsed.type === 'connected' && prev.length > parsed.patients!.length
+                ? prev
+                : parsed.patients!
+            );
+          }
         } else if (parsed.patient) {
           setPatients((prev) => {
             const exists = prev.some((p) => p.id === parsed.patient!.id);
@@ -261,7 +303,7 @@ export default function App() {
       eventSource.close();
       window.removeEventListener('popstate', handlePopState);
     };
-  }, []);
+  }, [applyMembersIfFresher, applyPublicHubIfFresher, applySiteConfigIfFresher]);
 
   const navigateTo = useCallback((section: NavSection) => {
     triggerHaptic('tap');
@@ -865,11 +907,11 @@ export default function App() {
             onChangeTab={handleChangeSupervisorTab}
             onExitToMain={() => navigateTo('home')}
             onLogout={handleLogoutSupervisor}
-            onSiteConfigSynced={setSiteConfig}
-            onMembersSynced={setMembers}
+            onSiteConfigSynced={(cfg) => applySiteConfigIfFresher(cfg, Date.now())}
+            onMembersSynced={(list) => applyMembersIfFresher(list, Date.now())}
             onPatientCreated={handlePatientCreated}
             onPatientsSynced={setPatients}
-            onPublicHubSynced={setPublicHub}
+            onPublicHubSynced={(hub) => applyPublicHubIfFresher(hub, Date.now())}
           />
         )}
       </main>
