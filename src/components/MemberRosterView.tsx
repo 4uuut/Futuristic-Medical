@@ -36,9 +36,11 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
 }) => {
   const [tierFilter, setTierFilter] = useState<'all' | MemberRankTier>('all');
   const [rankFilter, setRankFilter] = useState<string>('ALL');
-  const [salaryFilter, setSalaryFilter] = useState<'all' | 'req_gaji' | 'belum_req'>('all');
+  const [salaryFilter, setSalaryFilter] = useState<
+    'all' | 'eligible' | 'req_gaji' | 'belum_req'
+  >('all');
   const [attendanceFilter, setAttendanceFilter] = useState<
-    'all' | 'has_duty' | 'has_izin' | 'has_alpa'
+    'all' | 'min_3_duty' | 'has_duty' | 'has_izin' | 'has_alpa'
   >('all');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('table');
   const [query, setQuery] = useState('');
@@ -65,6 +67,7 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
     let totalIzin = 0;
     let totalAlpa = 0;
     let membersWithDuty = 0;
+    let membersMin3Duty = 0;
     let membersWithIzin = 0;
     let membersWithAlpa = 0;
     for (const m of members) {
@@ -75,6 +78,7 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
       totalIzin += izin;
       totalAlpa += alpa;
       if (duty > 0) membersWithDuty += 1;
+      if (duty >= 3) membersMin3Duty += 1;
       if (izin > 0) membersWithIzin += 1;
       if (alpa > 0) membersWithAlpa += 1;
     }
@@ -83,6 +87,7 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
       totalIzin,
       totalAlpa,
       membersWithDuty,
+      membersMin3Duty,
       membersWithIzin,
       membersWithAlpa,
     };
@@ -90,12 +95,26 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
 
   const overallSalarySummary = useMemo(() => {
     const reqGajiMembers = members.filter((m) => m.reqGaji);
+    const eligibleMembers = reqGajiMembers.filter((m) => (m.dutyCount ?? 0) >= 3);
     const totalReqGaji = reqGajiMembers.reduce((sum, m) => sum + getMemberTotalSalary(m), 0);
+    const totalEligibleGaji = eligibleMembers.reduce(
+      (sum, m) => sum + getMemberTotalSalary(m),
+      0
+    );
+    const eligibleGajiAwal = eligibleMembers.reduce((sum, m) => sum + (m.gajiAwalNum ?? 0), 0);
+    const eligibleBonus = eligibleMembers.reduce((sum, m) => sum + (m.bonusNum ?? 0), 0);
+    const eligiblePotongan = eligibleMembers.reduce((sum, m) => sum + (m.potonganNum ?? 0), 0);
     const totalAllRoster = members.reduce((sum, m) => sum + getMemberTotalSalary(m), 0);
     return {
       reqGajiCount: reqGajiMembers.length,
       belumReqCount: Math.max(0, members.length - reqGajiMembers.length),
+      eligibleCount: eligibleMembers.length,
+      reqGajiBelowDutyCount: Math.max(0, reqGajiMembers.length - eligibleMembers.length),
       totalReqGaji,
+      totalEligibleGaji,
+      eligibleGajiAwal,
+      eligibleBonus,
+      eligiblePotongan,
       totalAllRoster,
     };
   }, [members]);
@@ -104,20 +123,28 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
     const q = query.trim().toLowerCase();
     const numericQ = q.replace(/[^\d]/g, '');
     return members.filter((m) => {
-      if (tierFilter !== 'all' && m.rankTier !== tierFilter) return false;
-      if (rankFilter !== 'ALL' && m.rank !== rankFilter) return false;
-      if (salaryFilter === 'req_gaji' && !m.reqGaji) return false;
-      if (salaryFilter === 'belum_req' && m.reqGaji) return false;
       const duty = m.dutyCount ?? 0;
       const izin = m.cutiCount ?? 0;
       const alpa = m.absenCount ?? 0;
+      const isEligible = Boolean(m.reqGaji) && duty >= 3;
+
+      if (tierFilter !== 'all' && m.rankTier !== tierFilter) return false;
+      if (rankFilter !== 'ALL' && m.rank !== rankFilter) return false;
+      if (salaryFilter === 'eligible' && !isEligible) return false;
+      if (salaryFilter === 'req_gaji' && !m.reqGaji) return false;
+      if (salaryFilter === 'belum_req' && m.reqGaji) return false;
+      if (attendanceFilter === 'min_3_duty' && duty < 3) return false;
       if (attendanceFilter === 'has_duty' && duty <= 0) return false;
       if (attendanceFilter === 'has_izin' && izin <= 0) return false;
       if (attendanceFilter === 'has_alpa' && alpa <= 0) return false;
       if (!q) return true;
       const salaryNum = getMemberTotalSalary(m);
       const salaryText = (m.totalSalary || formatRupiah(salaryNum)).toLowerCase();
-      const reqLabel = m.reqGaji ? 'sudah req gaji' : 'belum req gaji';
+      const reqLabel = isEligible
+        ? 'sudah req gaji layak minimal duty 3'
+        : m.reqGaji
+          ? 'sudah req gaji'
+          : 'belum req gaji';
       const attendanceText = `duty ${duty} izin ${izin} cuti ${izin} alpa ${alpa} absen ${alpa}`;
       return (
         m.name.toLowerCase().includes(q) ||
@@ -148,7 +175,12 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
   const filteredSalarySummary = useMemo(() => {
     const totalSalary = filteredMembers.reduce((sum, m) => sum + getMemberTotalSalary(m), 0);
     const reqGajiFiltered = filteredMembers.filter((m) => m.reqGaji);
+    const eligibleFiltered = reqGajiFiltered.filter((m) => (m.dutyCount ?? 0) >= 3);
     const totalReqGajiFiltered = reqGajiFiltered.reduce(
+      (sum, m) => sum + getMemberTotalSalary(m),
+      0
+    );
+    const totalEligibleFiltered = eligibleFiltered.reduce(
       (sum, m) => sum + getMemberTotalSalary(m),
       0
     );
@@ -158,7 +190,9 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
     return {
       totalSalary,
       reqGajiCount: reqGajiFiltered.length,
+      eligibleCount: eligibleFiltered.length,
       totalReqGajiFiltered,
+      totalEligibleFiltered,
       gajiAwal,
       bonus,
       potongan,
@@ -306,13 +340,44 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-3.5">
-            <div className="text-xs text-slate-600">Total Gaji (Req Gaji Terverifikasi)</div>
-            <div className="text-xl font-mono font-bold tabular-nums text-emerald-700 mt-1">
-              {formatRupiah(overallSalarySummary.totalReqGaji)}
+          <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-3.5 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-medium text-slate-700">
+                  Total Gaji (Req Gaji &amp; Min. Duty 3 Hari)
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('tap');
+                    setSalaryFilter((prev) => (prev === 'eligible' ? 'all' : 'eligible'));
+                  }}
+                  className="text-[11px] font-medium text-emerald-700 hover:text-emerald-900 underline cursor-pointer shrink-0"
+                >
+                  {salaryFilter === 'eligible' ? 'Tampilkan Semua' : 'Filter'}
+                </button>
+              </div>
+              <div className="text-xl font-mono font-bold tabular-nums text-emerald-700 mt-1">
+                {formatRupiah(overallSalarySummary.totalEligibleGaji)}
+              </div>
             </div>
-            <div className="text-[11px] font-mono text-slate-500 mt-1 tabular-nums">
-              {overallSalarySummary.reqGajiCount} dari {counts.total} anggota centang Req Gaji
+            <div className="text-[11px] font-mono text-slate-600 mt-2 space-y-0.5 tabular-nums">
+              <div>
+                {overallSalarySummary.eligibleCount} dari {counts.total} anggota penuhi syarat (≥3
+                Duty)
+              </div>
+              <div className="text-slate-500">
+                Req Gaji: {overallSalarySummary.reqGajiCount} (
+                {formatRupiah(overallSalarySummary.totalReqGaji)}) ·{' '}
+                {overallSalarySummary.reqGajiBelowDutyCount} &lt;3 duty
+              </div>
+              {overallSalarySummary.eligibleCount > 0 && (
+                <div className="text-emerald-800/80">
+                  Awal {formatRupiah(overallSalarySummary.eligibleGajiAwal)} · Bonus +
+                  {formatRupiah(overallSalarySummary.eligibleBonus)} · Pot -
+                  {formatRupiah(overallSalarySummary.eligiblePotongan)}
+                </div>
+              )}
             </div>
           </div>
 
@@ -333,9 +398,15 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
             <div className="text-xl font-mono font-bold tabular-nums text-cyan-800 mt-1">
               {formatRupiah(filteredSalarySummary.totalSalary)}
             </div>
-            <div className="text-[11px] font-mono text-slate-500 mt-1 tabular-nums">
-              {filteredMembers.length} anggota · Req Gaji:{' '}
-              {formatRupiah(filteredSalarySummary.totalReqGajiFiltered)}
+            <div className="text-[11px] font-mono text-slate-500 mt-1 space-y-0.5 tabular-nums">
+              <div>
+                {filteredMembers.length} anggota · Req Gaji:{' '}
+                {formatRupiah(filteredSalarySummary.totalReqGajiFiltered)}
+              </div>
+              <div className="text-cyan-800">
+                Req + ≥3 Duty: {filteredSalarySummary.eligibleCount} (
+                {formatRupiah(filteredSalarySummary.totalEligibleFiltered)})
+              </div>
             </div>
           </div>
 
@@ -404,11 +475,16 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
             value={salaryFilter}
             onChange={(e) => {
               triggerHaptic('tap');
-              setSalaryFilter(e.target.value as 'all' | 'req_gaji' | 'belum_req');
+              setSalaryFilter(
+                e.target.value as 'all' | 'eligible' | 'req_gaji' | 'belum_req'
+              );
             }}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-cyan-600 focus:outline-none"
           >
             <option value="all">Semua Gaji ({counts.total})</option>
+            <option value="eligible">
+              Req Gaji &amp; Min. 3 Duty ({overallSalarySummary.eligibleCount})
+            </option>
             <option value="req_gaji">Sudah Req Gaji ({overallSalarySummary.reqGajiCount})</option>
             <option value="belum_req">Belum Req Gaji ({overallSalarySummary.belumReqCount})</option>
           </select>
@@ -419,12 +495,15 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
             onChange={(e) => {
               triggerHaptic('tap');
               setAttendanceFilter(
-                e.target.value as 'all' | 'has_duty' | 'has_izin' | 'has_alpa'
+                e.target.value as 'all' | 'min_3_duty' | 'has_duty' | 'has_izin' | 'has_alpa'
               );
             }}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-cyan-600 focus:outline-none"
           >
             <option value="all">Semua Kehadiran</option>
+            <option value="min_3_duty">
+              Min. Duty 3 Hari ({overallAttendanceSummary.membersMin3Duty})
+            </option>
             <option value="has_duty">Ada Duty ({overallAttendanceSummary.membersWithDuty})</option>
             <option value="has_izin">Ada Izin ({overallAttendanceSummary.membersWithIzin})</option>
             <option value="has_alpa">Ada Alpa ({overallAttendanceSummary.membersWithAlpa})</option>
@@ -538,10 +617,20 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
                     </td>
                     <td className="py-3 px-3.5 text-xs font-mono whitespace-nowrap">
                       {member.reqGaji ? (
-                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Sudah</span>
-                        </span>
+                        dutyVal >= 3 ? (
+                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Sudah · ≥3 Duty</span>
+                          </span>
+                        ) : (
+                          <div>
+                            <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Sudah</span>
+                            </span>
+                            <div className="text-[11px] text-amber-600">Duty {dutyVal}/3</div>
+                          </div>
+                        )
                       ) : (
                         <span className="text-slate-400">Belum</span>
                       )}
@@ -575,11 +664,21 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
                 <td className="py-3 px-3 text-center font-mono font-bold text-rose-700 tabular-nums whitespace-nowrap">
                   {filteredAttendanceSummary.alpa}
                 </td>
-                <td className="py-3 px-3.5 font-mono text-emerald-700 whitespace-nowrap">
-                  {filteredSalarySummary.reqGajiCount} Req Gaji
+                <td className="py-3 px-3.5 font-mono whitespace-nowrap">
+                  <div className="text-emerald-700">
+                    {filteredSalarySummary.eligibleCount} Layak (≥3 Duty)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {filteredSalarySummary.reqGajiCount} centang Req Gaji
+                  </div>
                 </td>
-                <td className="py-3 px-3.5 text-end font-mono font-bold text-emerald-700 tabular-nums whitespace-nowrap">
-                  {formatRupiah(filteredSalarySummary.totalSalary)}
+                <td className="py-3 px-3.5 text-end font-mono tabular-nums whitespace-nowrap">
+                  <div className="font-bold text-slate-900">
+                    {formatRupiah(filteredSalarySummary.totalSalary)}
+                  </div>
+                  <div className="text-[11px] font-semibold text-emerald-700">
+                    Layak: {formatRupiah(filteredSalarySummary.totalEligibleFiltered)}
+                  </div>
                 </td>
               </tr>
             </tfoot>
@@ -650,8 +749,20 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
                       <span className="font-semibold text-emerald-700 tabular-nums">
                         {formatRupiah(salaryNum)}
                       </span>
-                      <span className={`ms-2 ${member.reqGaji ? 'text-cyan-700' : 'text-slate-400'}`}>
-                        {member.reqGaji ? '· Req Gaji ✓' : '· Belum Req'}
+                      <span
+                        className={`ms-2 ${
+                          member.reqGaji
+                            ? dutyVal >= 3
+                              ? 'text-emerald-700'
+                              : 'text-amber-600'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {member.reqGaji
+                          ? dutyVal >= 3
+                            ? '· Req & ≥3 Duty ✓'
+                            : `· Req (Duty ${dutyVal}/3)`
+                          : '· Belum Req'}
                       </span>
                     </div>
                     <span className="text-slate-500">{member.languages}</span>
