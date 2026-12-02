@@ -948,12 +948,26 @@ const revokedTokenIds = new Set<string>();
 const requestSessionMap = new WeakMap<Request, SupervisorSession>();
 
 function getSessionSigningKey(): string {
-  return (
+  const configured =
     process.env.SESSION_SECRET ||
     process.env.SUPERVISOR_ACCESS_CODE ||
-    process.env.GEMINI_API_KEY ||
-    EPHEMERAL_SESSION_KEY
-  );
+    process.env.GEMINI_API_KEY;
+  if (configured && configured.trim()) {
+    return configured.trim();
+  }
+  if (IS_VERCEL) {
+    const scopeHint =
+      process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+      process.env.VERCEL_DEPLOYMENT_ID ||
+      process.env.VERCEL_URL ||
+      'vercel-fmd-runtime';
+    const seedIds = SEED_SUPERVISOR_ACCOUNTS.map((a) => a.id).join(':');
+    return crypto
+      .createHash('sha256')
+      .update(`fmd-vercel-session-v1:${scopeHint}:${seedIds}`)
+      .digest('hex');
+  }
+  return EPHEMERAL_SESSION_KEY;
 }
 
 function signSessionPayload(payload: {
@@ -1636,6 +1650,10 @@ export async function createApp(): Promise<express.Express> {
     const actor = resolveSupervisorActor(req);
     const existing = recruitmentApplications.find((a) => a.id === req.params.id);
     if (!existing) {
+      if (IS_VERCEL) {
+        res.json({ deletedId: req.params.id, activityLogs });
+        return;
+      }
       res.status(404).json({ error: 'Berkas lamaran tidak ditemukan.' });
       return;
     }
@@ -1697,11 +1715,6 @@ export async function createApp(): Promise<express.Express> {
   app.patch('/api/supervisor/accounts/:id', (req: Request, res: Response) => {
     const actor = resolveSupervisorActor(req);
     const idx = supervisorAccounts.findIndex((a) => a.id === req.params.id);
-    if (idx === -1) {
-      res.status(404).json({ error: 'Akun atasan tidak ditemukan.' });
-      return;
-    }
-    const existing = supervisorAccounts[idx];
     const body = req.body ?? {};
     const newCode = typeof body.accessCode === 'string' ? body.accessCode.trim() : '';
     if (newCode && (newCode.length < 4 || newCode.length > 64)) {
@@ -1709,6 +1722,45 @@ export async function createApp(): Promise<express.Express> {
       return;
     }
     const nextCreds = newCode ? hashAccessCode(newCode) : null;
+
+    if (idx === -1) {
+      if (IS_VERCEL && typeof body.name === 'string' && body.name.trim()) {
+        const cleanName = body.name.trim().slice(0, 80);
+        const cleanUsername =
+          typeof body.username === 'string' && body.username.trim()
+            ? body.username.trim().slice(0, 40)
+            : cleanName.toLowerCase().replace(/\s+/g, '_');
+        const cleanRank =
+          typeof body.rank === 'string' && body.rank.trim()
+            ? body.rank.trim().slice(0, 60)
+            : 'Kepala Ruangan';
+        const rehydrated: SupervisorAccountInternal = {
+          id: String(req.params.id),
+          name: cleanName,
+          username: cleanUsername,
+          rank: cleanRank,
+          status: body.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
+          ...(nextCreds ? { salt: nextCreds.salt, hash: nextCreds.hash } : {}),
+          createdAt: new Date().toISOString(),
+        };
+        supervisorAccounts = [...supervisorAccounts, rehydrated];
+        saveJsonFile(SUPERVISOR_ACCOUNTS_FILE, supervisorAccounts);
+        recordActivityLog(
+          actor,
+          'Ubah Akun Atasan',
+          `${rehydrated.name} · ${rehydrated.rank} (${rehydrated.status})`
+        );
+        res.json({
+          account: toPublicSupervisorAccount(rehydrated),
+          activityLogs,
+        });
+        return;
+      }
+      res.status(404).json({ error: 'Akun atasan tidak ditemukan.' });
+      return;
+    }
+
+    const existing = supervisorAccounts[idx];
     const updated: SupervisorAccountInternal = {
       ...existing,
       name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : existing.name,
@@ -1737,6 +1789,10 @@ export async function createApp(): Promise<express.Express> {
     const actor = resolveSupervisorActor(req);
     const idx = supervisorAccounts.findIndex((a) => a.id === req.params.id);
     if (idx === -1) {
+      if (IS_VERCEL) {
+        res.json({ deletedId: req.params.id, activityLogs });
+        return;
+      }
       res.status(404).json({ error: 'Akun atasan tidak ditemukan.' });
       return;
     }

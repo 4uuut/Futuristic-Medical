@@ -362,10 +362,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       colLanguages: 'Dukungan Bahasa',
       colAccess: 'Aksesibilitas',
       rows: [
-        { dept: 'Unit Triase & Gawat Darurat AI', lead: 'Dr. Arjuna Pratama, Sp.EM', hours: '00:00 – 24:00 (24/7)', languages: 'ID · EN · JA · AR · ES · FR', access: 'Haptik + Gestur Bebas Sentuh' },
-        { dept: 'Kardiologi & Hologram Toraks', lead: 'Dr. Elena Vance, MD, PhD', hours: '07:00 – 22:00 UTC+7', languages: 'EN · ID · FR · ES', access: 'Pemindaian 3D Real-Time' },
-        { dept: 'Neurologi & Pemetaan Serebral', lead: 'Dr. Kenji Takahashi, PhD', hours: '08:00 – 21:00 UTC+7', languages: 'JA · EN · ID', access: 'Navigasi Gestur Kamera' },
-        { dept: 'Pusat Aksesibilitas Pasien Global', lead: 'Dr. Layla Al-Mansoor', hours: '00:00 – 24:00 (24/7)', languages: 'AR · EN · ID · ES · FR · JA', access: 'RTL & Terjemahan AI Instan' },
+        { dept: 'Unit Triase & Gawat Darurat AI', lead: 'Charles Carrington ( bane.89 )', hours: '00:00 – 24:00 (24/7)', languages: 'ID · EN · JA · AR · ES · FR', access: 'Haptik + Gestur Bebas Sentuh' },
+        { dept: 'Kardiologi & Hologram Toraks', lead: 'Justine Arthemis ( helznur )', hours: '07:00 – 22:00 UTC+7', languages: 'EN · ID · FR · ES', access: 'Pemindaian 3D Real-Time' },
+        { dept: 'Neurologi & Pemetaan Serebral', lead: 'Alvaro Arthemis ( rumere2705 )', hours: '08:00 – 21:00 UTC+7', languages: 'JA · EN · ID', access: 'Navigasi Gestur Kamera' },
+        { dept: 'Pusat Aksesibilitas Pasien Global', lead: 'Oliver_Theodore ( asep_ganz )', hours: '00:00 – 24:00 (24/7)', languages: 'AR · EN · ID · ES · FR · JA', access: 'RTL & Terjemahan AI Instan' },
       ],
     },
     urgency: {
@@ -570,10 +570,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       colLanguages: 'Supported Languages',
       colAccess: 'Accessibility Mode',
       rows: [
-        { dept: 'AI Triage & Emergency Unit', lead: 'Dr. Arjuna Pratama, Sp.EM', hours: '00:00 – 24:00 (24/7)', languages: 'ID · EN · JA · AR · ES · FR', access: 'Touchless Gesture + Haptic' },
-        { dept: 'Cardiology & Thoracic Holography', lead: 'Dr. Elena Vance, MD, PhD', hours: '07:00 – 22:00 UTC+7', languages: 'EN · ID · FR · ES', access: 'Real-Time 3D Mapping' },
-        { dept: 'Neurology & Cerebral Telemetry', lead: 'Dr. Kenji Takahashi, PhD', hours: '08:00 – 21:00 UTC+7', languages: 'JA · EN · ID', access: 'Webcam Hand Navigation' },
-        { dept: 'Global Patient Accessibility Hub', lead: 'Dr. Layla Al-Mansoor', hours: '00:00 – 24:00 (24/7)', languages: 'AR · EN · ID · ES · FR · JA', access: 'RTL & Instant AI Translation' },
+        { dept: 'AI Triage & Emergency Unit', lead: 'Charles Carrington ( bane.89 )', hours: '00:00 – 24:00 (24/7)', languages: 'ID · EN · JA · AR · ES · FR', access: 'Touchless Gesture + Haptic' },
+        { dept: 'Cardiology & Thoracic Holography', lead: 'Justine Arthemis ( helznur )', hours: '07:00 – 22:00 UTC+7', languages: 'EN · ID · FR · ES', access: 'Real-Time 3D Mapping' },
+        { dept: 'Neurology & Cerebral Telemetry', lead: 'Alvaro Arthemis ( rumere2705 )', hours: '08:00 – 21:00 UTC+7', languages: 'JA · EN · ID', access: 'Webcam Hand Navigation' },
+        { dept: 'Global Patient Accessibility Hub', lead: 'Oliver_Theodore ( asep_ganz )', hours: '00:00 – 24:00 (24/7)', languages: 'AR · EN · ID · ES · FR · JA', access: 'RTL & Instant AI Translation' },
       ],
     },
     urgency: {
@@ -758,10 +758,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       colLanguages: '対応言語',
       colAccess: 'アクセシビリティ',
       rows: [
-        { dept: 'AIトリアージ・救急ユニット', lead: 'Dr. Arjuna Pratama, Sp.EM', hours: '00:00 – 24:00 (24/7)', languages: 'ID · EN · JA · AR · ES · FR', access: '非接触ジェスチャー + 触覚' },
-        { dept: '循環器・胸部ホログラフィ', lead: 'Dr. Elena Vance, MD, PhD', hours: '07:00 – 22:00 UTC+7', languages: 'EN · ID · FR · ES', access: 'リアルタイム3Dマッピング' },
-        { dept: '神経内科・脳テレメトリ', lead: 'Dr. Kenji Takahashi, PhD', hours: '08:00 – 21:00 UTC+7', languages: 'JA · EN · ID', access: 'カメラ手振り操作' },
-        { dept: '国際患者アクセシビリティハブ', lead: 'Dr. Layla Al-Mansoor', hours: '00:00 – 24:00 (24/7)', languages: 'AR · EN · ID · ES · FR · JA', access: 'RTL & 即時AI翻訳' },
+        { dept: 'AIトリアージ・救急ユニット', lead: 'Charles Carrington ( bane.89 )', hours: '00:00 – 24:00 (24/7)', languages: 'ID · EN · JA · AR · ES · FR', access: '非接触ジェスチャー + 触覚' },
+        { dept: '循環器・胸部ホログラフィ', lead: 'Justine Arthemis ( helznur )', hours: '07:00 – 22:00 UTC+7', languages: 'EN · ID · FR · ES', access: 'リアルタイム3Dマッピング' },
+        { dept: '神経内科・脳テレメトリ', lead: 'Alvaro Arthemis ( rumere2705 )', hours: '08:00 – 21:00 UTC+7', languages: 'JA · EN · ID', access: 'カメラ手振り操作' },
+        { dept: '国際患者アクセシビリティハブ', lead: 'Oliver_Theodore ( asep_ganz )', hours: '00:00 – 24:00 (24/7)', languages: 'AR · EN · ID · ES · FR · JA', access: 'RTL & 即時AI翻訳' },
       ],
     },
     urgency: {
@@ -946,10 +946,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       colLanguages: 'اللغات المدعومة',
       colAccess: 'وضع الإتاحة',
       rows: [
-        { dept: 'وحدة الفرز والطوارئ الذكية', lead: 'Dr. Arjuna Pratama, Sp.EM', hours: '00:00 – 24:00 (24/7)', languages: 'ID · EN · JA · AR · ES · FR', access: 'إيماءات بدون لمس + استجابة لمسية' },
-        { dept: 'أمراض القلب والهولوغرام الصدري', lead: 'Dr. Elena Vance, MD, PhD', hours: '07:00 – 22:00 UTC+7', languages: 'EN · ID · FR · ES', access: 'تخطيط ثلاثي الأبعاد مباشر' },
-        { dept: 'الأعصاب وقياس الدماغ', lead: 'Dr. Kenji Takahashi, PhD', hours: '08:00 – 21:00 UTC+7', languages: 'JA · EN · ID', access: 'توجيه بحركة اليد بالكاميرا' },
-        { dept: 'مركز إتاحة المرضى العالمي', lead: 'Dr. Layla Al-Mansoor', hours: '00:00 – 24:00 (24/7)', languages: 'AR · EN · ID · ES · FR · JA', access: 'دعم RTL وترجمة ذكية فورية' },
+        { dept: 'وحدة الفرز والطوارئ الذكية', lead: 'Charles Carrington ( bane.89 )', hours: '00:00 – 24:00 (24/7)', languages: 'ID · EN · JA · AR · ES · FR', access: 'إيماءات بدون لمس + استجابة لمسية' },
+        { dept: 'أمراض القلب والهولوغرام الصدري', lead: 'Justine Arthemis ( helznur )', hours: '07:00 – 22:00 UTC+7', languages: 'EN · ID · FR · ES', access: 'تخطيط ثلاثي الأبعاد مباشر' },
+        { dept: 'الأعصاب وقياس الدماغ', lead: 'Alvaro Arthemis ( rumere2705 )', hours: '08:00 – 21:00 UTC+7', languages: 'JA · EN · ID', access: 'توجيه بحركة اليد بالكاميرا' },
+        { dept: 'مركز إتاحة المرضى العالمي', lead: 'Oliver_Theodore ( asep_ganz )', hours: '00:00 – 24:00 (24/7)', languages: 'AR · EN · ID · ES · FR · JA', access: 'دعم RTL وترجمة ذكية فورية' },
       ],
     },
     urgency: {
@@ -1134,10 +1134,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       colLanguages: 'Idiomas',
       colAccess: 'Accesibilidad',
       rows: [
-        { dept: 'Unidad de Triaje y Urgencias IA', lead: 'Dr. Arjuna Pratama, Sp.EM', hours: '00:00 – 24:00 (24/7)', languages: 'ID · EN · JA · AR · ES · FR', access: 'Gestos Sin Contacto + Háptica' },
-        { dept: 'Cardiología y Holografía Torácica', lead: 'Dr. Elena Vance, MD, PhD', hours: '07:00 – 22:00 UTC+7', languages: 'EN · ID · FR · ES', access: 'Mapeo 3D en Tiempo Real' },
-        { dept: 'Neurología y Telemetría Cerebral', lead: 'Dr. Kenji Takahashi, PhD', hours: '08:00 – 21:00 UTC+7', languages: 'JA · EN · ID', access: 'Navegación Gestual por Cámara' },
-        { dept: 'Centro Global de Accesibilidad', lead: 'Dr. Layla Al-Mansoor', hours: '00:00 – 24:00 (24/7)', languages: 'AR · EN · ID · ES · FR · JA', access: 'RTL y Traducción IA Instantánea' },
+        { dept: 'Unidad de Triaje y Urgencias IA', lead: 'Charles Carrington ( bane.89 )', hours: '00:00 – 24:00 (24/7)', languages: 'ID · EN · JA · AR · ES · FR', access: 'Gestos Sin Contacto + Háptica' },
+        { dept: 'Cardiología y Holografía Torácica', lead: 'Justine Arthemis ( helznur )', hours: '07:00 – 22:00 UTC+7', languages: 'EN · ID · FR · ES', access: 'Mapeo 3D en Tiempo Real' },
+        { dept: 'Neurología y Telemetría Cerebral', lead: 'Alvaro Arthemis ( rumere2705 )', hours: '08:00 – 21:00 UTC+7', languages: 'JA · EN · ID', access: 'Navegación Gestual por Cámara' },
+        { dept: 'Centro Global de Accesibilidad', lead: 'Oliver_Theodore ( asep_ganz )', hours: '00:00 – 24:00 (24/7)', languages: 'AR · EN · ID · ES · FR · JA', access: 'RTL y Traducción IA Instantánea' },
       ],
     },
     urgency: {
@@ -1322,10 +1322,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       colLanguages: 'Langues Prises en Charge',
       colAccess: 'Accessibilité',
       rows: [
-        { dept: 'Unité de Triage & Urgences IA', lead: 'Dr. Arjuna Pratama, Sp.EM', hours: '00:00 – 24:00 (24/7)', languages: 'ID · EN · JA · AR · ES · FR', access: 'Gestes Sans Contact + Haptique' },
-        { dept: 'Cardiologie & Holographie Thoracique', lead: 'Dr. Elena Vance, MD, PhD', hours: '07:00 – 22:00 UTC+7', languages: 'EN · ID · FR · ES', access: 'Cartographie 3D Temps Réel' },
-        { dept: 'Neurologie & Télémétrie Cérébrale', lead: 'Dr. Kenji Takahashi, PhD', hours: '08:00 – 21:00 UTC+7', languages: 'JA · EN · ID', access: 'Navigation Gestuelle Caméra' },
-        { dept: 'Pôle Mondial d’Accessibilité Patient', lead: 'Dr. Layla Al-Mansoor', hours: '00:00 – 24:00 (24/7)', languages: 'AR · EN · ID · ES · FR · JA', access: 'RTL & Traduction IA Instantanée' },
+        { dept: 'Unité de Triage & Urgences IA', lead: 'Charles Carrington ( bane.89 )', hours: '00:00 – 24:00 (24/7)', languages: 'ID · EN · JA · AR · ES · FR', access: 'Gestes Sans Contact + Haptique' },
+        { dept: 'Cardiologie & Holographie Thoracique', lead: 'Justine Arthemis ( helznur )', hours: '07:00 – 22:00 UTC+7', languages: 'EN · ID · FR · ES', access: 'Cartographie 3D Temps Réel' },
+        { dept: 'Neurologie & Télémétrie Cérébrale', lead: 'Alvaro Arthemis ( rumere2705 )', hours: '08:00 – 21:00 UTC+7', languages: 'JA · EN · ID', access: 'Navigation Gestuelle Caméra' },
+        { dept: 'Pôle Mondial d’Accessibilité Patient', lead: 'Oliver_Theodore ( asep_ganz )', hours: '00:00 – 24:00 (24/7)', languages: 'AR · EN · ID · ES · FR · JA', access: 'RTL & Traduction IA Instantanée' },
       ],
     },
     urgency: {

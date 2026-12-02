@@ -848,12 +848,12 @@ export default function App() {
           <>
             <InstitutionalProtocolsView t={t} />
             <div className="border-t border-slate-200 bg-slate-100/50">
-              <ServiceScheduleView t={t} />
+              <ServiceScheduleView t={t} members={members} />
             </div>
           </>
         )}
 
-        {activeSection === 'schedule' && <ServiceScheduleView t={t} />}
+        {activeSection === 'schedule' && <ServiceScheduleView t={t} members={members} />}
 
         {activeSection === 'supervisor' && (
           <SupervisorDashboard

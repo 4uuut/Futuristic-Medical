@@ -227,7 +227,10 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   const [editAccName, setEditAccName] = useState('');
   const [editAccUsername, setEditAccUsername] = useState('');
   const [editAccRank, setEditAccRank] = useState('Kepala Ruangan');
+  const [editAccStatus, setEditAccStatus] = useState<'Aktif' | 'Nonaktif'>('Aktif');
   const [editAccCode, setEditAccCode] = useState('');
+  const [savingAccountId, setSavingAccountId] = useState<string | null>(null);
+  const [confirmDeleteAccId, setConfirmDeleteAccId] = useState<string | null>(null);
 
   // Konten Publik CMS Form States (Berita, Rekrutmen, Tarif, Kontak, Regulasi)
   const [newsTitleInput, setNewsTitleInput] = useState('');
@@ -260,6 +263,15 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   const [regTitleInput, setRegTitleInput] = useState('');
   const [regDescInput, setRegDescInput] = useState('');
 
+  // Inline Edit & Safe Delete States for Konten Publik
+  const [savingHubAction, setSavingHubAction] = useState(false);
+  const [confirmDeleteHubKey, setConfirmDeleteHubKey] = useState<string | null>(null);
+  const [editingPos, setEditingPos] = useState<RecruitmentPosition | null>(null);
+  const [editingNews, setEditingNews] = useState<MedicalNewsItem | null>(null);
+  const [editingFee, setEditingFee] = useState<ServiceFeeItem | null>(null);
+  const [editingContact, setEditingContact] = useState<EmergencyContactItem | null>(null);
+  const [editingReg, setEditingReg] = useState<MedicalRegulationItem | null>(null);
+
   // Compute next SAMD code dynamically
   const nextSamdCode = useMemo(() => {
     let maxNum = 0;
@@ -280,6 +292,20 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     return [...members].sort((a, b) => extractBadgeNumber(b.badgeId) - extractBadgeNumber(a.badgeId));
   }, [members]);
 
+  const parseJsonSafe = useCallback(async (res: Response) => {
+    const raw = await res.text();
+    if (!raw) return {};
+    try {
+      return JSON.parse(raw);
+    } catch {
+      throw new Error(
+        res.ok
+          ? 'Respons server tidak berformat JSON yang valid.'
+          : `Permintaan gagal (HTTP ${res.status}). Silakan coba lagi.`
+      );
+    }
+  }, []);
+
   const supervisorFetch = useCallback(
     async (input: string, init: RequestInit = {}) => {
       const headers = new Headers(init.headers);
@@ -291,6 +317,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       }
       const res = await fetch(input, { ...init, headers });
       if (res.status === 401) {
+        setAuthError('Sesi Portal Atasan telah berakhir. Silakan masukkan kembali Kode Akses.');
         onSessionExpired();
       }
       return res;
@@ -1209,12 +1236,21 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   };
 
   const handleSaveEditAccount = async (id: string) => {
+    const cleanName = editAccName.trim();
+    if (!cleanName) {
+      triggerHaptic('alert');
+      setDataError('Nama lengkap akun atasan tidak boleh kosong.');
+      return;
+    }
     const cleanNewCode = editAccCode.trim();
     if (cleanNewCode && cleanNewCode.length < 4) {
       triggerHaptic('alert');
       setDataError('Kode akses baru harus minimal 4 karakter.');
       return;
     }
+    setDataError(null);
+    setStatusMessage(null);
+    setSavingAccountId(id);
     try {
       const res = await supervisorFetch(`/api/supervisor/accounts/${id}`, {
         method: 'PATCH',
@@ -1222,43 +1258,58 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          name: editAccName.trim(),
+          name: cleanName,
           username: editAccUsername.trim(),
           rank: editAccRank,
+          status: editAccStatus,
           ...(cleanNewCode ? { accessCode: cleanNewCode } : {}),
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal mengubah akun.');
       triggerHaptic('confirm');
       setSupervisorAccounts((prev) => prev.map((a) => (a.id === id ? data.account : a)));
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       setEditingAccId(null);
       setEditAccCode('');
-      setStatusMessage(`Akun ${data.account.name} diperbarui.`);
+      setStatusMessage(`Akun ${data.account.name} berhasil diperbarui.`);
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal mengubah akun.');
+    } finally {
+      setSavingAccountId(null);
     }
   };
 
   const handleDeleteAccount = async (acc: SupervisorAccountPublic) => {
+    if (supervisorName === `${acc.name} (${acc.rank})`) {
+      triggerHaptic('alert');
+      setConfirmDeleteAccId(null);
+      setDataError(
+        'Akun yang sedang aktif login tidak dapat dihapus langsung agar sesi Anda tidak terputus.'
+      );
+      return;
+    }
+    setDataError(null);
+    setStatusMessage(null);
+    setSavingAccountId(acc.id);
     try {
       const res = await supervisorFetch(`/api/supervisor/accounts/${acc.id}`, {
         method: 'DELETE',
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menghapus akun.');
       triggerHaptic('confirm');
       setSupervisorAccounts((prev) => prev.filter((a) => a.id !== acc.id));
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
-      setStatusMessage(`Akun atasan ${acc.name} dihapus.`);
-      if (supervisorName === `${acc.name} (${acc.rank})`) {
-        onLogout();
-      }
+      setConfirmDeleteAccId(null);
+      if (editingAccId === acc.id) setEditingAccId(null);
+      setStatusMessage(`Akun atasan ${acc.name} berhasil dihapus.`);
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal menghapus akun.');
+    } finally {
+      setSavingAccountId(null);
     }
   };
 
@@ -1311,9 +1362,10 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   const savePublicHubChanges = async (
     nextHub: PublicInfoHubData,
     successNotice: string
-  ) => {
+  ): Promise<boolean> => {
     setDataError(null);
     setStatusMessage(null);
+    setSavingHubAction(true);
     try {
       const res = await supervisorFetch('/api/supervisor/public-hub', {
         method: 'PUT',
@@ -1322,16 +1374,21 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         },
         body: JSON.stringify(nextHub),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memperbarui pusat informasi publik.');
       triggerHaptic('sync');
       setPublicHub(data.publicHub);
       onPublicHubSynced?.(data.publicHub);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      setConfirmDeleteHubKey(null);
       setStatusMessage(successNotice);
+      return true;
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal menyimpan konten publik.');
+      return false;
+    } finally {
+      setSavingHubAction(false);
     }
   };
 
@@ -1349,11 +1406,33 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       ...(newsImageInput.trim() ? { imageUrl: newsImageInput.trim() } : {}),
     };
     const nextHub: PublicInfoHubData = { ...publicHub, news: [item, ...publicHub.news] };
-    await savePublicHubChanges(nextHub, `Berita "${item.title}" dipublikasikan ke website utama.`);
-    setNewsTitleInput('');
-    setNewsImageInput('');
-    setNewsSummaryInput('');
-    setNewsContentInput('');
+    const ok = await savePublicHubChanges(nextHub, `Berita "${item.title}" dipublikasikan ke website utama.`);
+    if (ok) {
+      setNewsTitleInput('');
+      setNewsImageInput('');
+      setNewsSummaryInput('');
+      setNewsContentInput('');
+    }
+  };
+
+  const handleSaveEditNewsItem = async () => {
+    if (!publicHub || !editingNews || !editingNews.title.trim()) {
+      setDataError('Judul berita tidak boleh kosong.');
+      return;
+    }
+    const updatedItem: MedicalNewsItem = {
+      ...editingNews,
+      title: editingNews.title.trim(),
+      summary: editingNews.summary.trim() || editingNews.title.trim(),
+      content: editingNews.content.trim() || editingNews.summary.trim() || editingNews.title.trim(),
+      ...(editingNews.imageUrl?.trim() ? { imageUrl: editingNews.imageUrl.trim() } : { imageUrl: undefined }),
+    };
+    const nextHub: PublicInfoHubData = {
+      ...publicHub,
+      news: publicHub.news.map((n) => (n.id === updatedItem.id ? updatedItem : n)),
+    };
+    const ok = await savePublicHubChanges(nextHub, `Berita "${updatedItem.title}" diperbarui.`);
+    if (ok) setEditingNews(null);
   };
 
   const handleDeleteNewsItem = async (id: string) => {
@@ -1362,7 +1441,8 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       ...publicHub,
       news: publicHub.news.filter((n) => n.id !== id),
     };
-    await savePublicHubChanges(nextHub, 'Artikel berita dihapus dari halaman publik.');
+    const ok = await savePublicHubChanges(nextHub, 'Artikel berita dihapus dari halaman publik.');
+    if (ok && editingNews?.id === id) setEditingNews(null);
   };
 
   const handleSaveRecruitmentSettings = async (e: React.FormEvent) => {
@@ -1409,13 +1489,36 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     );
   };
 
+  const handleSaveEditPosition = async () => {
+    if (!publicHub || !editingPos || !editingPos.title.trim()) {
+      setDataError('Nama posisi rekrutmen tidak boleh kosong.');
+      return;
+    }
+    const updatedPos: RecruitmentPosition = {
+      ...editingPos,
+      title: editingPos.title.trim(),
+      rankOffered: editingPos.rankOffered.trim() || 'Paramedis',
+      quota: Math.max(1, Number(editingPos.quota) || 1),
+      requirements: editingPos.requirements.trim() || 'Mengikuti standar kompetensi SAMD.',
+    };
+    const nextPositions = publicHub.recruitment.positions.map((p) =>
+      p.id === updatedPos.id ? updatedPos : p
+    );
+    const ok = await savePublicHubChanges(
+      { ...publicHub, recruitment: { ...publicHub.recruitment, positions: nextPositions } },
+      `Formasi "${updatedPos.title}" diperbarui.`
+    );
+    if (ok) setEditingPos(null);
+  };
+
   const handleDeletePosition = async (posId: string) => {
     if (!publicHub) return;
     const nextPositions = publicHub.recruitment.positions.filter((p) => p.id !== posId);
-    await savePublicHubChanges(
+    const ok = await savePublicHubChanges(
       { ...publicHub, recruitment: { ...publicHub.recruitment, positions: nextPositions } },
       'Formasi rekrutmen dihapus.'
     );
+    if (ok && editingPos?.id === posId) setEditingPos(null);
   };
 
   const handleReviewApplication = async (
@@ -1425,6 +1528,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   ) => {
     setDataError(null);
     setStatusMessage(null);
+    setSavingHubAction(true);
     try {
       const res = await supervisorFetch(`/api/supervisor/recruitment-applications/${appId}`, {
         method: 'PATCH',
@@ -1433,7 +1537,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         },
         body: JSON.stringify({ status, addToRoster }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memperbarui status lamaran.');
       triggerHaptic(addToRoster ? 'sync' : 'confirm');
       setRecruitmentApplications((prev) => prev.map((a) => (a.id === appId ? data.application : a)));
@@ -1450,23 +1554,31 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal memproses lamaran.');
+    } finally {
+      setSavingHubAction(false);
     }
   };
 
   const handleDeleteApplication = async (appId: string) => {
+    setDataError(null);
+    setStatusMessage(null);
+    setSavingHubAction(true);
     try {
       const res = await supervisorFetch(`/api/supervisor/recruitment-applications/${appId}`, {
         method: 'DELETE',
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menghapus lamaran.');
       triggerHaptic('confirm');
       setRecruitmentApplications((prev) => prev.filter((a) => a.id !== appId));
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      setConfirmDeleteHubKey(null);
       setStatusMessage('Berkas lamaran dihapus dari daftar antrean.');
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal menghapus lamaran.');
+    } finally {
+      setSavingHubAction(false);
     }
   };
 
@@ -1482,20 +1594,47 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       feeLabel: feePriceInput.trim() || 'Rp0',
       coverageNote: feeCoverageInput.trim() || 'Tarif standar resmi Futuristic Medical Department.',
     };
-    await savePublicHubChanges(
+    const ok = await savePublicHubChanges(
       { ...publicHub, serviceFees: [...publicHub.serviceFees, item] },
       `Tarif "${item.serviceName}" ditambahkan.`
     );
-    setFeeNameInput('');
-    setFeeCoverageInput('');
+    if (ok) {
+      setFeeNameInput('');
+      setFeeCoverageInput('');
+    }
+  };
+
+  const handleSaveEditServiceFee = async () => {
+    if (!publicHub || !editingFee || !editingFee.serviceName.trim()) {
+      setDataError('Nama layanan medis tidak boleh kosong.');
+      return;
+    }
+    const updatedFee: ServiceFeeItem = {
+      ...editingFee,
+      code: editingFee.code.trim() || 'MED-00',
+      serviceName: editingFee.serviceName.trim(),
+      category: editingFee.category.trim() || 'Layanan Medis',
+      duration: editingFee.duration.trim() || '20 menit',
+      feeLabel: editingFee.feeLabel.trim() || 'Rp0',
+      coverageNote: editingFee.coverageNote.trim(),
+    };
+    const ok = await savePublicHubChanges(
+      {
+        ...publicHub,
+        serviceFees: publicHub.serviceFees.map((f) => (f.id === updatedFee.id ? updatedFee : f)),
+      },
+      `Tarif "${updatedFee.serviceName}" diperbarui.`
+    );
+    if (ok) setEditingFee(null);
   };
 
   const handleDeleteServiceFee = async (id: string) => {
     if (!publicHub) return;
-    await savePublicHubChanges(
+    const ok = await savePublicHubChanges(
       { ...publicHub, serviceFees: publicHub.serviceFees.filter((f) => f.id !== id) },
       'Item tarif layanan dihapus.'
     );
+    if (ok && editingFee?.id === id) setEditingFee(null);
   };
 
   const handleAddEmergencyContact = async (e: React.FormEvent) => {
@@ -1510,26 +1649,55 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       availability: '24/7',
       responseNote: contactNoteInput.trim() || 'Layanan tanggap darurat terpadu.',
     };
-    await savePublicHubChanges(
+    const ok = await savePublicHubChanges(
       { ...publicHub, emergencyContacts: [...publicHub.emergencyContacts, item] },
       `Kontak darurat "${item.unitName}" ditambahkan.`
     );
-    setContactUnitInput('');
-    setContactHotlineInput('');
-    setContactChannelInput('');
-    setContactLocationInput('');
-    setContactNoteInput('');
+    if (ok) {
+      setContactUnitInput('');
+      setContactHotlineInput('');
+      setContactChannelInput('');
+      setContactLocationInput('');
+      setContactNoteInput('');
+    }
+  };
+
+  const handleSaveEditEmergencyContact = async () => {
+    if (!publicHub || !editingContact || !editingContact.unitName.trim() || !editingContact.hotline.trim()) {
+      setDataError('Nama unit dan nomor hotline wajib diisi.');
+      return;
+    }
+    const updatedContact: EmergencyContactItem = {
+      ...editingContact,
+      unitName: editingContact.unitName.trim(),
+      hotline: editingContact.hotline.trim(),
+      channel: editingContact.channel.trim() || 'Radio Dispatch',
+      location: editingContact.location.trim() || 'Rumah Sakit Pusat SAMD',
+      availability: editingContact.availability.trim() || '24/7',
+      responseNote: editingContact.responseNote.trim(),
+    };
+    const ok = await savePublicHubChanges(
+      {
+        ...publicHub,
+        emergencyContacts: publicHub.emergencyContacts.map((c) =>
+          c.id === updatedContact.id ? updatedContact : c
+        ),
+      },
+      `Kontak darurat "${updatedContact.unitName}" diperbarui.`
+    );
+    if (ok) setEditingContact(null);
   };
 
   const handleDeleteEmergencyContact = async (id: string) => {
     if (!publicHub) return;
-    await savePublicHubChanges(
+    const ok = await savePublicHubChanges(
       {
         ...publicHub,
         emergencyContacts: publicHub.emergencyContacts.filter((c) => c.id !== id),
       },
       'Kontak darurat dihapus.'
     );
+    if (ok && editingContact?.id === id) setEditingContact(null);
   };
 
   const handleAddRegulation = async (e: React.FormEvent) => {
@@ -1541,20 +1709,44 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       title: regTitleInput.trim(),
       description: regDescInput.trim() || 'Regulasi resmi departemen medis.',
     };
-    await savePublicHubChanges(
+    const ok = await savePublicHubChanges(
       { ...publicHub, regulations: [...publicHub.regulations, item] },
       `Regulasi "${item.code}" ditambahkan.`
     );
-    setRegTitleInput('');
-    setRegDescInput('');
+    if (ok) {
+      setRegTitleInput('');
+      setRegDescInput('');
+    }
+  };
+
+  const handleSaveEditRegulation = async () => {
+    if (!publicHub || !editingReg || !editingReg.title.trim()) {
+      setDataError('Judul regulasi tidak boleh kosong.');
+      return;
+    }
+    const updatedReg: MedicalRegulationItem = {
+      ...editingReg,
+      code: editingReg.code.trim() || 'Pasal',
+      title: editingReg.title.trim(),
+      description: editingReg.description.trim() || 'Regulasi resmi departemen medis.',
+    };
+    const ok = await savePublicHubChanges(
+      {
+        ...publicHub,
+        regulations: publicHub.regulations.map((r) => (r.id === updatedReg.id ? updatedReg : r)),
+      },
+      `Regulasi "${updatedReg.code}" diperbarui.`
+    );
+    if (ok) setEditingReg(null);
   };
 
   const handleDeleteRegulation = async (id: string) => {
     if (!publicHub) return;
-    await savePublicHubChanges(
+    const ok = await savePublicHubChanges(
       { ...publicHub, regulations: publicHub.regulations.filter((r) => r.id !== id) },
       'Pasal regulasi dihapus.'
     );
+    if (ok && editingReg?.id === id) setEditingReg(null);
   };
 
   const segmentedTabs: Array<{ id: DashboardTab; label: string }> = [
@@ -3607,6 +3799,9 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                 <tbody className="divide-y divide-slate-100">
                   {supervisorAccounts.map((acc, index) => {
                     const isEditing = editingAccId === acc.id;
+                    const isCurrentUser = supervisorName === `${acc.name} (${acc.rank})`;
+                    const isBusy = savingAccountId === acc.id;
+                    const isConfirmingDelete = confirmDeleteAccId === acc.id;
 
                     return (
                       <tr key={acc.id} className="hover:bg-slate-50/70">
@@ -3617,17 +3812,42 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                               <input
                                 value={editAccName}
                                 onChange={(e) => setEditAccName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveEditAccount(acc.id);
+                                  } else if (e.key === 'Escape') {
+                                    setEditingAccId(null);
+                                  }
+                                }}
+                                placeholder="Nama lengkap"
                                 className="rounded border border-slate-300 px-2 py-1 text-xs"
                               />
                               <input
                                 value={editAccUsername}
                                 onChange={(e) => setEditAccUsername(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveEditAccount(acc.id);
+                                  } else if (e.key === 'Escape') {
+                                    setEditingAccId(null);
+                                  }
+                                }}
+                                placeholder="Username"
                                 className="rounded border border-slate-300 px-2 py-1 text-xs font-mono"
                               />
                             </div>
                           ) : (
                             <div>
-                              <div className="font-semibold text-slate-900">{acc.name}</div>
+                              <div className="font-semibold text-slate-900">
+                                {acc.name}
+                                {isCurrentUser && (
+                                  <span className="ms-1.5 text-[10px] font-mono text-cyan-700">
+                                    (Aktif)
+                                  </span>
+                                )}
+                              </div>
                               <div className="text-slate-500 font-mono">
                                 ( {acc.username} )
                               </div>
@@ -3667,6 +3887,14 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                               type="password"
                               value={editAccCode}
                               onChange={(e) => setEditAccCode(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSaveEditAccount(acc.id);
+                                } else if (e.key === 'Escape') {
+                                  setEditingAccId(null);
+                                }
+                              }}
                               placeholder="Kode baru (opsional)"
                               className="rounded border border-slate-300 px-2 py-1 text-xs w-36"
                             />
@@ -3681,48 +3909,130 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                           )}
                         </td>
                         <td className="py-3 px-3">
-                          <span
-                            className={`font-semibold ${
-                              acc.status === 'Aktif' ? 'text-emerald-700' : 'text-slate-400'
-                            }`}
-                          >
-                            {acc.status}
-                          </span>
+                          {isEditing ? (
+                            <select
+                              value={editAccStatus}
+                              onChange={(e) =>
+                                setEditAccStatus(e.target.value as 'Aktif' | 'Nonaktif')
+                              }
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            >
+                              <option value="Aktif">Aktif</option>
+                              <option value="Nonaktif">Nonaktif</option>
+                            </select>
+                          ) : (
+                            <span
+                              className={`font-semibold ${
+                                acc.status === 'Aktif' ? 'text-emerald-700' : 'text-slate-400'
+                              }`}
+                            >
+                              {acc.status}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-end">
-                          <div className="inline-flex items-center gap-1">
+                          <div className="inline-flex items-center justify-end gap-1.5">
                             {isEditing ? (
-                              <button
-                                type="button"
-                                onClick={() => handleSaveEditAccount(acc.id)}
-                                className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold"
-                              >
-                                Simpan
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleSaveEditAccount(acc.id)}
+                                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  {isBusy ? 'Menyimpan...' : 'Simpan'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setEditingAccId(null);
+                                    setEditAccCode('');
+                                  }}
+                                  className="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 text-[11px] font-medium cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                              </>
                             ) : (
                               <button
                                 type="button"
                                 title="Edit akun"
-                                onClick={() => {
+                                aria-label={`Edit akun ${acc.name}`}
+                                disabled={isBusy}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  triggerHaptic('tap');
+                                  setConfirmDeleteAccId(null);
                                   setEditingAccId(acc.id);
                                   setEditAccName(acc.name);
                                   setEditAccUsername(acc.username);
                                   setEditAccRank(acc.rank);
+                                  setEditAccStatus(acc.status);
                                   setEditAccCode('');
                                 }}
-                                className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                                className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-900 cursor-pointer"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
                             )}
-                            <button
-                              type="button"
-                              title="Hapus akun"
-                              onClick={() => handleDeleteAccount(acc)}
-                              className="p-1.5 rounded hover:bg-rose-50 text-slate-500 hover:text-rose-700"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+
+                            {isConfirmingDelete ? (
+                              <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteAccount(acc);
+                                  }}
+                                  className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  {isBusy ? '...' : 'Hapus'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setConfirmDeleteAccId(null);
+                                  }}
+                                  className="px-1.5 py-0.5 rounded text-slate-600 hover:text-slate-900 text-[11px] font-medium cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                title={
+                                  isCurrentUser
+                                    ? 'Akun aktif sedang digunakan'
+                                    : 'Hapus akun'
+                                }
+                                aria-label={`Hapus akun ${acc.name}`}
+                                disabled={isBusy}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  triggerHaptic('tap');
+                                  if (isCurrentUser) {
+                                    setDataError(
+                                      'Akun yang sedang aktif login tidak dapat dihapus langsung agar sesi Anda tetap aktif.'
+                                    );
+                                    return;
+                                  }
+                                  setEditingAccId(null);
+                                  setConfirmDeleteAccId(acc.id);
+                                }}
+                                className={`p-1.5 rounded cursor-pointer ${
+                                  isCurrentUser
+                                    ? 'text-slate-300 hover:text-slate-400'
+                                    : 'hover:bg-rose-50 text-slate-500 hover:text-rose-700'
+                                }`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -4042,42 +4352,159 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
             </form>
 
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
-              {publicHub.recruitment.positions.map((pos) => (
-                <div
-                  key={pos.id}
-                  className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
-                >
-                  <div>
-                    <div className="font-semibold text-slate-900">
-                      {pos.title}{' '}
-                      <span className="font-mono text-slate-500">· {pos.division}</span>
-                    </div>
-                    <div className="text-slate-500 mt-0.5">
-                      {pos.rankOffered} · Kuota {pos.quota} · {pos.requirements}
-                    </div>
+              {publicHub.recruitment.positions.map((pos) => {
+                const isEditingThis = editingPos?.id === pos.id;
+                const deleteKey = `pos:${pos.id}`;
+                const isConfirming = confirmDeleteHubKey === deleteKey;
+
+                return (
+                  <div key={pos.id} className="px-4 py-3 space-y-2.5 text-xs">
+                    {isEditingThis && editingPos ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200">
+                        <input
+                          value={editingPos.title}
+                          onChange={(e) => setEditingPos({ ...editingPos, title: e.target.value })}
+                          placeholder="Nama formasi"
+                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <select
+                          value={editingPos.division}
+                          onChange={(e) =>
+                            setEditingPos({ ...editingPos, division: e.target.value })
+                          }
+                          className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          {DIVISION_OPTIONS.map((d) => (
+                            <option key={d} value={d}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={editingPos.quota}
+                          onChange={(e) =>
+                            setEditingPos({
+                              ...editingPos,
+                              quota: Math.max(1, Number(e.target.value) || 1),
+                            })
+                          }
+                          className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          value={editingPos.rankOffered}
+                          onChange={(e) =>
+                            setEditingPos({ ...editingPos, rankOffered: e.target.value })
+                          }
+                          placeholder="Pangkat"
+                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          value={editingPos.requirements}
+                          onChange={(e) =>
+                            setEditingPos({ ...editingPos, requirements: e.target.value })
+                          }
+                          placeholder="Kualifikasi"
+                          className="sm:col-span-2 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <div className="sm:col-span-4 flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={savingHubAction}
+                            onClick={() => setEditingPos(null)}
+                            className="px-3 py-1 rounded border border-slate-300 bg-white text-slate-600 text-xs font-medium cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingHubAction}
+                            onClick={handleSaveEditPosition}
+                            className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            {savingHubAction ? 'Menyimpan...' : 'Simpan Formasi'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <div className="font-semibold text-slate-900">
+                            {pos.title}{' '}
+                            <span className="font-mono text-slate-500">· {pos.division}</span>
+                          </div>
+                          <div className="text-slate-500 mt-0.5">
+                            {pos.rankOffered} · Kuota {pos.quota} · {pos.requirements}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <HapticButton
+                            type="button"
+                            haptic="tap"
+                            disabled={savingHubAction}
+                            onClick={() => handleTogglePositionStatus(pos.id)}
+                            className={`px-2.5 py-1 rounded border text-xs font-semibold ${
+                              pos.status === 'Buka'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : 'border-slate-200 bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {pos.status}
+                          </HapticButton>
+                          <HapticButton
+                            type="button"
+                            haptic="tap"
+                            title="Edit formasi"
+                            aria-label={`Edit formasi ${pos.title}`}
+                            disabled={savingHubAction}
+                            onClick={() => {
+                              setConfirmDeleteHubKey(null);
+                              setEditingPos({ ...pos });
+                            }}
+                            className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </HapticButton>
+                          {isConfirming ? (
+                            <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                              <button
+                                type="button"
+                                disabled={savingHubAction}
+                                onClick={() => handleDeletePosition(pos.id)}
+                                className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Hapus
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingHubAction}
+                                onClick={() => setConfirmDeleteHubKey(null)}
+                                className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <HapticButton
+                              type="button"
+                              haptic="tap"
+                              title="Hapus formasi"
+                              aria-label={`Hapus formasi ${pos.title}`}
+                              disabled={savingHubAction}
+                              onClick={() => setConfirmDeleteHubKey(deleteKey)}
+                              className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </HapticButton>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <HapticButton
-                      haptic="tap"
-                      onClick={() => handleTogglePositionStatus(pos.id)}
-                      className={`px-2.5 py-1 rounded border text-xs font-semibold ${
-                        pos.status === 'Buka'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                          : 'border-slate-200 bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {pos.status}
-                    </HapticButton>
-                    <HapticButton
-                      haptic="tap"
-                      onClick={() => handleDeletePosition(pos.id)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </HapticButton>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Daftar Pelamar Masuk */}
@@ -4148,13 +4575,38 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                         >
                           Tolak
                         </HapticButton>
-                        <HapticButton
-                          haptic="tap"
-                          onClick={() => handleDeleteApplication(app.id)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </HapticButton>
+                        {confirmDeleteHubKey === `app:${app.id}` ? (
+                          <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                            <button
+                              type="button"
+                              disabled={savingHubAction}
+                              onClick={() => handleDeleteApplication(app.id)}
+                              className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Hapus
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingHubAction}
+                              onClick={() => setConfirmDeleteHubKey(null)}
+                              className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : (
+                          <HapticButton
+                            type="button"
+                            haptic="tap"
+                            title="Hapus lamaran"
+                            aria-label={`Hapus lamaran ${app.fullName}`}
+                            disabled={savingHubAction}
+                            onClick={() => setConfirmDeleteHubKey(`app:${app.id}`)}
+                            className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </HapticButton>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -4264,36 +4716,156 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
             </form>
 
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
-              {publicHub.news.map((item) => (
-                <div key={item.id} className="px-4 py-3 flex items-center justify-between gap-4 text-xs">
-                  <div className="flex items-center gap-3 min-w-0">
-                    {item.imageUrl && (
-                      <img
-                        src={item.imageUrl}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="w-16 h-10 object-cover rounded border border-slate-200 shrink-0"
-                      />
+              {publicHub.news.map((item) => {
+                const isEditingThis = editingNews?.id === item.id;
+                const deleteKey = `news:${item.id}`;
+                const isConfirming = confirmDeleteHubKey === deleteKey;
+
+                return (
+                  <div key={item.id} className="px-4 py-3 space-y-2.5 text-xs">
+                    {isEditingThis && editingNews ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 bg-slate-50 p-3 rounded-lg border border-slate-200">
+                        <input
+                          value={editingNews.title}
+                          onChange={(e) =>
+                            setEditingNews({ ...editingNews, title: e.target.value })
+                          }
+                          placeholder="Judul berita"
+                          className="sm:col-span-3 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <select
+                          value={editingNews.category}
+                          onChange={(e) =>
+                            setEditingNews({
+                              ...editingNews,
+                              category: e.target.value as MedicalNewsItem['category'],
+                            })
+                          }
+                          className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          <option value="Inovasi AI">Inovasi AI</option>
+                          <option value="Operasional EMS">Operasional EMS</option>
+                          <option value="Rekrutmen">Rekrutmen</option>
+                          <option value="Pengumuman">Pengumuman</option>
+                        </select>
+                        <input
+                          value={editingNews.imageUrl ?? ''}
+                          onChange={(e) =>
+                            setEditingNews({ ...editingNews, imageUrl: e.target.value })
+                          }
+                          placeholder="URL foto berita (opsional)"
+                          className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          value={editingNews.summary}
+                          onChange={(e) =>
+                            setEditingNews({ ...editingNews, summary: e.target.value })
+                          }
+                          placeholder="Ringkasan berita"
+                          className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <textarea
+                          rows={2}
+                          value={editingNews.content}
+                          onChange={(e) =>
+                            setEditingNews({ ...editingNews, content: e.target.value })
+                          }
+                          placeholder="Isi berita lengkap"
+                          className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <div className="sm:col-span-4 flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={savingHubAction}
+                            onClick={() => setEditingNews(null)}
+                            className="px-3 py-1 rounded border border-slate-300 bg-white text-slate-600 text-xs font-medium cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingHubAction}
+                            onClick={handleSaveEditNewsItem}
+                            className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            {savingHubAction ? 'Menyimpan...' : 'Simpan Berita'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {item.imageUrl && (
+                            <img
+                              src={item.imageUrl}
+                              alt={item.title}
+                              referrerPolicy="no-referrer"
+                              className="w-16 h-10 object-cover rounded border border-slate-200 shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-mono text-slate-500">
+                              <span className="font-semibold text-cyan-700">{item.category}</span> ·{' '}
+                              {item.publishedAt} · {item.author}
+                            </div>
+                            <div className="font-semibold text-slate-900 mt-0.5 truncate">
+                              {item.title}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="inline-flex items-center gap-1 shrink-0">
+                          <HapticButton
+                            type="button"
+                            haptic="tap"
+                            title="Edit berita"
+                            aria-label={`Edit berita ${item.title}`}
+                            disabled={savingHubAction}
+                            onClick={() => {
+                              setConfirmDeleteHubKey(null);
+                              setEditingNews({ ...item });
+                            }}
+                            className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </HapticButton>
+                          {isConfirming ? (
+                            <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                              <button
+                                type="button"
+                                disabled={savingHubAction}
+                                onClick={() => handleDeleteNewsItem(item.id)}
+                                className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Hapus
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingHubAction}
+                                onClick={() => setConfirmDeleteHubKey(null)}
+                                className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <HapticButton
+                              type="button"
+                              haptic="tap"
+                              title="Hapus berita"
+                              aria-label={`Hapus berita ${item.title}`}
+                              disabled={savingHubAction}
+                              onClick={() => setConfirmDeleteHubKey(deleteKey)}
+                              className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </HapticButton>
+                          )}
+                        </div>
+                      </div>
                     )}
-                    <div className="min-w-0">
-                      <div className="font-mono text-slate-500">
-                        <span className="font-semibold text-cyan-700">{item.category}</span> ·{' '}
-                        {item.publishedAt} · {item.author}
-                      </div>
-                      <div className="font-semibold text-slate-900 mt-0.5 truncate">
-                        {item.title}
-                      </div>
-                    </div>
                   </div>
-                  <HapticButton
-                    haptic="tap"
-                    onClick={() => handleDeleteNewsItem(item.id)}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </HapticButton>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -4350,24 +4922,144 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                   + Tambah Tarif Layanan
                 </HapticButton>
               </form>
-              <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto border border-slate-200 rounded-lg">
-                {publicHub.serviceFees.map((f) => (
-                  <div key={f.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0">
-                      <div className="font-semibold text-slate-900 truncate">{f.serviceName}</div>
-                      <div className="font-mono text-slate-500">
-                        {f.code} · {f.feeLabel}
-                      </div>
+              <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto border border-slate-200 rounded-lg">
+                {publicHub.serviceFees.map((f) => {
+                  const isEditingThis = editingFee?.id === f.id;
+                  const deleteKey = `fee:${f.id}`;
+                  const isConfirming = confirmDeleteHubKey === deleteKey;
+
+                  return (
+                    <div key={f.id} className="px-3 py-2 text-xs">
+                      {isEditingThis && editingFee ? (
+                        <div className="grid grid-cols-2 gap-1.5 bg-slate-50 p-2 rounded border border-slate-200">
+                          <input
+                            value={editingFee.code}
+                            onChange={(e) => setEditingFee({ ...editingFee, code: e.target.value })}
+                            placeholder="Kode"
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                          />
+                          <input
+                            value={editingFee.feeLabel}
+                            onChange={(e) =>
+                              setEditingFee({ ...editingFee, feeLabel: e.target.value })
+                            }
+                            placeholder="Tarif"
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                          />
+                          <input
+                            value={editingFee.serviceName}
+                            onChange={(e) =>
+                              setEditingFee({ ...editingFee, serviceName: e.target.value })
+                            }
+                            placeholder="Nama Layanan"
+                            className="col-span-2 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                          />
+                          <input
+                            value={editingFee.category}
+                            onChange={(e) =>
+                              setEditingFee({ ...editingFee, category: e.target.value })
+                            }
+                            placeholder="Kategori"
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                          />
+                          <input
+                            value={editingFee.duration}
+                            onChange={(e) =>
+                              setEditingFee({ ...editingFee, duration: e.target.value })
+                            }
+                            placeholder="Durasi"
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                          />
+                          <input
+                            value={editingFee.coverageNote}
+                            onChange={(e) =>
+                              setEditingFee({ ...editingFee, coverageNote: e.target.value })
+                            }
+                            placeholder="Keterangan"
+                            className="col-span-2 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                          />
+                          <div className="col-span-2 flex justify-end gap-1.5 pt-0.5">
+                            <button
+                              type="button"
+                              disabled={savingHubAction}
+                              onClick={() => setEditingFee(null)}
+                              className="px-2 py-0.5 rounded border border-slate-300 bg-white text-slate-600 text-[11px] cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingHubAction}
+                              onClick={handleSaveEditServiceFee}
+                              className="px-2.5 py-0.5 rounded bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Simpan
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 truncate">
+                              {f.serviceName}
+                            </div>
+                            <div className="font-mono text-slate-500">
+                              {f.code} · {f.feeLabel}
+                            </div>
+                          </div>
+                          <div className="inline-flex items-center gap-1 shrink-0">
+                            <HapticButton
+                              type="button"
+                              haptic="tap"
+                              title="Edit tarif"
+                              aria-label={`Edit tarif ${f.serviceName}`}
+                              disabled={savingHubAction}
+                              onClick={() => {
+                                setConfirmDeleteHubKey(null);
+                                setEditingFee({ ...f });
+                              }}
+                              className="p-1 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </HapticButton>
+                            {isConfirming ? (
+                              <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                                <button
+                                  type="button"
+                                  disabled={savingHubAction}
+                                  onClick={() => handleDeleteServiceFee(f.id)}
+                                  className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Hapus
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingHubAction}
+                                  onClick={() => setConfirmDeleteHubKey(null)}
+                                  className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            ) : (
+                              <HapticButton
+                                type="button"
+                                haptic="tap"
+                                title="Hapus tarif"
+                                aria-label={`Hapus tarif ${f.serviceName}`}
+                                disabled={savingHubAction}
+                                onClick={() => setConfirmDeleteHubKey(deleteKey)}
+                                className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </HapticButton>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <HapticButton
-                      haptic="tap"
-                      onClick={() => handleDeleteServiceFee(f.id)}
-                      className="p-1 text-slate-400 hover:text-rose-600"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </HapticButton>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -4422,23 +5114,138 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                   </HapticButton>
                 </form>
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
-                  {publicHub.emergencyContacts.map((c) => (
-                    <div key={c.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                      <div>
-                        <div className="font-semibold text-slate-900">{c.unitName}</div>
-                        <div className="font-mono text-slate-500">
-                          {c.hotline} · {c.location}
-                        </div>
+                  {publicHub.emergencyContacts.map((c) => {
+                    const isEditingThis = editingContact?.id === c.id;
+                    const deleteKey = `cnt:${c.id}`;
+                    const isConfirming = confirmDeleteHubKey === deleteKey;
+
+                    return (
+                      <div key={c.id} className="px-3 py-2 text-xs">
+                        {isEditingThis && editingContact ? (
+                          <div className="grid grid-cols-2 gap-1.5 bg-slate-50 p-2 rounded border border-slate-200">
+                            <input
+                              value={editingContact.unitName}
+                              onChange={(e) =>
+                                setEditingContact({ ...editingContact, unitName: e.target.value })
+                              }
+                              placeholder="Nama Unit"
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            />
+                            <input
+                              value={editingContact.hotline}
+                              onChange={(e) =>
+                                setEditingContact({ ...editingContact, hotline: e.target.value })
+                              }
+                              placeholder="Hotline"
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            />
+                            <input
+                              value={editingContact.channel}
+                              onChange={(e) =>
+                                setEditingContact({ ...editingContact, channel: e.target.value })
+                              }
+                              placeholder="Kanal"
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            />
+                            <input
+                              value={editingContact.location}
+                              onChange={(e) =>
+                                setEditingContact({ ...editingContact, location: e.target.value })
+                              }
+                              placeholder="Lokasi"
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            />
+                            <input
+                              value={editingContact.responseNote}
+                              onChange={(e) =>
+                                setEditingContact({
+                                  ...editingContact,
+                                  responseNote: e.target.value,
+                                })
+                              }
+                              placeholder="Catatan respon"
+                              className="col-span-2 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            />
+                            <div className="col-span-2 flex justify-end gap-1.5 pt-0.5">
+                              <button
+                                type="button"
+                                disabled={savingHubAction}
+                                onClick={() => setEditingContact(null)}
+                                className="px-2 py-0.5 rounded border border-slate-300 bg-white text-slate-600 text-[11px] cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingHubAction}
+                                onClick={handleSaveEditEmergencyContact}
+                                className="px-2.5 py-0.5 rounded bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Simpan
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900">{c.unitName}</div>
+                              <div className="font-mono text-slate-500">
+                                {c.hotline} · {c.location}
+                              </div>
+                            </div>
+                            <div className="inline-flex items-center gap-1 shrink-0">
+                              <HapticButton
+                                type="button"
+                                haptic="tap"
+                                title="Edit kontak"
+                                aria-label={`Edit kontak ${c.unitName}`}
+                                disabled={savingHubAction}
+                                onClick={() => {
+                                  setConfirmDeleteHubKey(null);
+                                  setEditingContact({ ...c });
+                                }}
+                                className="p-1 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </HapticButton>
+                              {isConfirming ? (
+                                <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                                  <button
+                                    type="button"
+                                    disabled={savingHubAction}
+                                    onClick={() => handleDeleteEmergencyContact(c.id)}
+                                    className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Hapus
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={savingHubAction}
+                                    onClick={() => setConfirmDeleteHubKey(null)}
+                                    className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                              ) : (
+                                <HapticButton
+                                  type="button"
+                                  haptic="tap"
+                                  title="Hapus kontak"
+                                  aria-label={`Hapus kontak ${c.unitName}`}
+                                  disabled={savingHubAction}
+                                  onClick={() => setConfirmDeleteHubKey(deleteKey)}
+                                  className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </HapticButton>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <HapticButton
-                        haptic="tap"
-                        onClick={() => handleDeleteEmergencyContact(c.id)}
-                        className="p-1 text-slate-400 hover:text-rose-600"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </HapticButton>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -4475,21 +5282,120 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                   </HapticButton>
                 </form>
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
-                  {publicHub.regulations.map((r) => (
-                    <div key={r.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                      <div>
-                        <span className="font-mono font-semibold text-amber-700">{r.code}</span>{' '}
-                        <span className="font-semibold text-slate-900">{r.title}</span>
+                  {publicHub.regulations.map((r) => {
+                    const isEditingThis = editingReg?.id === r.id;
+                    const deleteKey = `reg:${r.id}`;
+                    const isConfirming = confirmDeleteHubKey === deleteKey;
+
+                    return (
+                      <div key={r.id} className="px-3 py-2 text-xs">
+                        {isEditingThis && editingReg ? (
+                          <div className="grid grid-cols-3 gap-1.5 bg-slate-50 p-2 rounded border border-slate-200">
+                            <input
+                              value={editingReg.code}
+                              onChange={(e) =>
+                                setEditingReg({ ...editingReg, code: e.target.value })
+                              }
+                              placeholder="Pasal"
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            />
+                            <input
+                              value={editingReg.title}
+                              onChange={(e) =>
+                                setEditingReg({ ...editingReg, title: e.target.value })
+                              }
+                              placeholder="Judul Regulasi"
+                              className="col-span-2 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            />
+                            <textarea
+                              rows={2}
+                              value={editingReg.description}
+                              onChange={(e) =>
+                                setEditingReg({ ...editingReg, description: e.target.value })
+                              }
+                              placeholder="Isi regulasi"
+                              className="col-span-3 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            />
+                            <div className="col-span-3 flex justify-end gap-1.5 pt-0.5">
+                              <button
+                                type="button"
+                                disabled={savingHubAction}
+                                onClick={() => setEditingReg(null)}
+                                className="px-2 py-0.5 rounded border border-slate-300 bg-white text-slate-600 text-[11px] cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingHubAction}
+                                onClick={handleSaveEditRegulation}
+                                className="px-2.5 py-0.5 rounded bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Simpan
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="font-mono font-semibold text-amber-700">
+                                {r.code}
+                              </span>{' '}
+                              <span className="font-semibold text-slate-900">{r.title}</span>
+                            </div>
+                            <div className="inline-flex items-center gap-1 shrink-0">
+                              <HapticButton
+                                type="button"
+                                haptic="tap"
+                                title="Edit regulasi"
+                                aria-label={`Edit regulasi ${r.title}`}
+                                disabled={savingHubAction}
+                                onClick={() => {
+                                  setConfirmDeleteHubKey(null);
+                                  setEditingReg({ ...r });
+                                }}
+                                className="p-1 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </HapticButton>
+                              {isConfirming ? (
+                                <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                                  <button
+                                    type="button"
+                                    disabled={savingHubAction}
+                                    onClick={() => handleDeleteRegulation(r.id)}
+                                    className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Hapus
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={savingHubAction}
+                                    onClick={() => setConfirmDeleteHubKey(null)}
+                                    className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                              ) : (
+                                <HapticButton
+                                  type="button"
+                                  haptic="tap"
+                                  title="Hapus regulasi"
+                                  aria-label={`Hapus regulasi ${r.title}`}
+                                  disabled={savingHubAction}
+                                  onClick={() => setConfirmDeleteHubKey(deleteKey)}
+                                  className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </HapticButton>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <HapticButton
-                        haptic="tap"
-                        onClick={() => handleDeleteRegulation(r.id)}
-                        className="p-1 text-slate-400 hover:text-rose-600"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </HapticButton>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -4523,6 +5429,29 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
               </div>
             ))}
           </div>
+        </div>
+      )}
+      {/* Floating Notification Toast for scrolled viewport visibility */}
+      {(statusMessage || dataError) && (
+        <div
+          role={dataError ? 'alert' : 'status'}
+          className={`fixed bottom-4 end-4 z-50 max-w-sm rounded-xl border px-4 py-3 text-xs shadow-lg flex items-start justify-between gap-3 ${
+            dataError
+              ? 'border-rose-200 bg-rose-50 text-rose-800'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+          }`}
+        >
+          <span className="leading-relaxed font-medium">{dataError || statusMessage}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setDataError(null);
+              setStatusMessage(null);
+            }}
+            className="text-[11px] font-semibold underline shrink-0 cursor-pointer"
+          >
+            Tutup
+          </button>
         </div>
       )}
     </section>
