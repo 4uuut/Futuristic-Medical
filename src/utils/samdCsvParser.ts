@@ -19,6 +19,10 @@ export interface ParsedCsvImportResult {
     izinCount: number;
     absenCount: number;
     reqGajiCount: number;
+    eligibleSalaryCount: number;
+    eligibleSalaryTotal: number;
+    allMembersSalaryTotal: number;
+    dateLabels: string[];
     gajiAwalTotal: number;
     potonganTotal: number;
     bonusTotal: number;
@@ -275,6 +279,9 @@ export function parseDepartmentCsv(
   let izinTotal = 0;
   let absenTotal = 0;
   let reqGajiTotal = 0;
+  let eligibleSalaryCount = 0;
+  let eligibleSalaryTotal = 0;
+  let allMembersSalaryTotal = 0;
   let gajiAwalTotal = 0;
   let potonganTotal = 0;
   let bonusTotal = 0;
@@ -304,7 +311,15 @@ export function parseDepartmentCsv(
       (divCol !== -1 ? cleanText(row[divCol], 80) : '') || inferDivision(rank, rankTier);
 
     const reqGajiVal = reqGajiCol !== -1 ? cleanText(row[reqGajiCol], 10) : '';
-    const reqGaji = reqGajiVal === '✅' || reqGajiVal.toUpperCase() === 'YES';
+    const reqGajiUpper = reqGajiVal.toUpperCase();
+    const reqGaji =
+      reqGajiVal === '✅' ||
+      reqGajiVal === '✓' ||
+      reqGajiVal === '☑' ||
+      reqGajiUpper === 'YES' ||
+      reqGajiUpper === 'TRUE' ||
+      reqGajiUpper === 'YA' ||
+      reqGajiUpper === 'SUDAH';
     if (reqGaji) reqGajiTotal++;
 
     const dailyAttendance: Record<string, string> = {};
@@ -313,7 +328,7 @@ export function parseDepartmentCsv(
     let memberAbsenDays = 0;
 
     const badgeId = isNumbered ? `SAMD-${String(numIndex).padStart(3, '0')}` : 'SAMD-CALON';
-    const memberId = `mem-csv-${numIndex}`;
+    const memberId = isNumbered ? `mem-csv-${numIndex}` : `mem-csv-row-${r}`;
 
     for (const d of dateCols) {
       const mark = cleanText(row[d.col], 20);
@@ -336,7 +351,7 @@ export function parseDepartmentCsv(
         }
 
         attendanceRecords.push({
-          id: `att-csv-${numIndex}-${d.label}`,
+          id: `att-csv-${isNumbered ? numIndex : `row${r}`}-${d.label}`,
           date: isoDate,
           memberId,
           badgeId,
@@ -355,6 +370,10 @@ export function parseDepartmentCsv(
     const csvCutiCount = cutiCol !== -1 ? Number(cleanText(row[cutiCol], 10)) || 0 : 0;
     const csvAbsenCount = absenCol !== -1 ? Number(cleanText(row[absenCol], 10)) || 0 : 0;
 
+    const effectiveDutyCount = Math.max(csvDutyCount, memberHadirDays);
+    const effectiveCutiCount = Math.max(csvCutiCount, memberIzinDays);
+    const effectiveAbsenCount = Math.max(csvAbsenCount, memberAbsenDays);
+
     const gajiAwalNum = gajiAwalCol !== -1 ? parseRupiahToNumber(row[gajiAwalCol]) : 0;
     const potonganNum = potonganCol !== -1 ? parseRupiahToNumber(row[potonganCol]) : 0;
     const bonusNum = bonusCol !== -1 ? parseRupiahToNumber(row[bonusCol]) : 0;
@@ -365,20 +384,30 @@ export function parseDepartmentCsv(
         ? parseRupiahToNumber(row[totalSalaryCol])
         : Math.max(0, gajiAwalNum - potonganNum + bonusNum);
 
+    allMembersSalaryTotal += totalSalaryNum;
+
     if (reqGaji) {
       gajiAwalTotal += gajiAwalNum;
       potonganTotal += potonganNum;
       bonusTotal += bonusNum;
       totalSalaryReqGaji += totalSalaryNum;
+      if (effectiveDutyCount >= 3) {
+        eligibleSalaryCount++;
+        eligibleSalaryTotal += totalSalaryNum;
+      }
     }
+
+    const hasBelumMasukMarker = dateCols.some((d) =>
+      cleanText(row[d.col], 40).toUpperCase().includes('BELUM MASUK EMS')
+    );
 
     let derivedStatus = statusCol !== -1 ? cleanText(row[statusCol], 30) : '';
     if (!derivedStatus) {
-      if (rank.toLowerCase().includes('belum masuk')) {
+      if (rank.toLowerCase().includes('belum masuk') || hasBelumMasukMarker) {
         derivedStatus = 'Belum Masuk EMS';
-      } else if (memberHadirDays > 0 || csvDutyCount > 0) {
+      } else if (effectiveDutyCount > 0) {
         derivedStatus = 'On Duty';
-      } else if (memberIzinDays > 0 || csvCutiCount > 0) {
+      } else if (effectiveCutiCount > 0) {
         derivedStatus = 'Izin';
       } else {
         derivedStatus = 'Standby';
@@ -396,9 +425,9 @@ export function parseDepartmentCsv(
       languages: 'ID · EN',
       status: derivedStatus,
       reqGaji,
-      dutyCount: csvDutyCount || memberHadirDays,
-      cutiCount: csvCutiCount || memberIzinDays,
-      absenCount: csvAbsenCount || memberAbsenDays,
+      dutyCount: effectiveDutyCount,
+      cutiCount: effectiveCutiCount,
+      absenCount: effectiveAbsenCount,
       totalSalary,
       gajiAwalNum,
       potonganNum,
@@ -407,8 +436,8 @@ export function parseDepartmentCsv(
       dailyAttendance: Object.keys(dailyAttendance).length > 0 ? dailyAttendance : undefined,
     });
 
-    if (csvDutyCount > 0 || memberHadirDays > 0) {
-      const effectiveShifts = Math.max(csvDutyCount, memberHadirDays);
+    if (effectiveDutyCount > 0) {
+      const effectiveShifts = effectiveDutyCount;
       dutyRecords.push({
         id: `duty-csv-${numIndex}`,
         memberId,
@@ -447,6 +476,10 @@ export function parseDepartmentCsv(
       izinCount: izinTotal,
       absenCount: absenTotal,
       reqGajiCount: reqGajiTotal,
+      eligibleSalaryCount,
+      eligibleSalaryTotal,
+      allMembersSalaryTotal,
+      dateLabels: dateCols.map((d) => d.label),
       gajiAwalTotal,
       potonganTotal,
       bonusTotal,

@@ -69,11 +69,14 @@ const SUPERVISOR_ACCOUNTS_FILE = path.join(DATA_DIR, 'supervisor_accounts.json')
 const SUPERVISOR_MASTER_FILE = path.join(DATA_DIR, 'supervisor_master_claim.json');
 const CSV_BATCHES_FILE = path.join(DATA_DIR, 'csv_batches.json');
 const ACTIVITY_LOG_FILE = path.join(DATA_DIR, 'activity_logs.json');
-const SAMPLE_CSV_FILE = fs.existsSync(
-  path.resolve(__dirname, 'public/assets/aistudio/Apsensi_SAMD_Futuristic_-_29_Nov_-__05_Des_c793a646.csv')
-)
-  ? path.resolve(__dirname, 'public/assets/aistudio/Apsensi_SAMD_Futuristic_-_29_Nov_-__05_Des_c793a646.csv')
-  : path.resolve(process.cwd(), 'public/assets/aistudio/Apsensi_SAMD_Futuristic_-_29_Nov_-__05_Des_c793a646.csv');
+const LATEST_CSV_PATH = 'public/assets/aistudio/Apsensi_SAMD_Futuristic_-_29_Nov_-__05_Des_2bda52fa.csv';
+const FALLBACK_CSV_PATH = 'public/assets/aistudio/Apsensi_SAMD_Futuristic_-_29_Nov_-__05_Des_c793a646.csv';
+const SAMPLE_CSV_FILE = [
+  path.resolve(__dirname, LATEST_CSV_PATH),
+  path.resolve(process.cwd(), LATEST_CSV_PATH),
+  path.resolve(__dirname, FALLBACK_CSV_PATH),
+  path.resolve(process.cwd(), FALLBACK_CSV_PATH),
+].find((p) => fs.existsSync(p)) ?? path.resolve(process.cwd(), LATEST_CSV_PATH);
 
 interface SupervisorAccountInternal {
   id: string;
@@ -606,6 +609,36 @@ if (
   saveJsonFile(MEMBERS_FILE, members);
   saveJsonFile(ATTENDANCE_FILE, attendanceRecords);
   saveJsonFile(DUTY_FILE, dutyRecords);
+}
+
+// Reconcile persisted CSV members whose dutyCount was saved using legacy `csvDutyCount || memberHadirDays`
+let reconciledMemberCounts = false;
+members = members.map((m) => {
+  if (!m.dailyAttendance) return m;
+  const vals = Object.values(m.dailyAttendance);
+  const hadirFromDaily = vals.filter((v) => v === '✅').length;
+  const izinFromDaily = vals.filter((v) => v === '📝').length;
+  const absenFromDaily = vals.filter((v) => v === '❌').length;
+  const nextDuty = Math.max(m.dutyCount ?? 0, hadirFromDaily);
+  const nextCuti = Math.max(m.cutiCount ?? 0, izinFromDaily);
+  const nextAbsen = Math.max(m.absenCount ?? 0, absenFromDaily);
+  if (
+    nextDuty !== (m.dutyCount ?? 0) ||
+    nextCuti !== (m.cutiCount ?? 0) ||
+    nextAbsen !== (m.absenCount ?? 0)
+  ) {
+    reconciledMemberCounts = true;
+    return {
+      ...m,
+      dutyCount: nextDuty,
+      cutiCount: nextCuti,
+      absenCount: nextAbsen,
+    };
+  }
+  return m;
+});
+if (reconciledMemberCounts) {
+  saveJsonFile(MEMBERS_FILE, members);
 }
 
 let siteConfig: SiteConfigOverride = loadJsonFile(SITE_CONFIG_FILE, DEFAULT_SITE_CONFIG);

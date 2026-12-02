@@ -91,6 +91,27 @@ function formatRupiah(value: number): string {
   return `Rp${rounded.toLocaleString('id-ID')}`;
 }
 
+function getEffectiveDutyCount(m: DepartmentMember): number {
+  const fromDaily = m.dailyAttendance
+    ? Object.values(m.dailyAttendance).filter((v) => v === '✅').length
+    : 0;
+  return Math.max(m.dutyCount ?? 0, fromDaily);
+}
+
+function getEffectiveIzinCount(m: DepartmentMember): number {
+  const fromDaily = m.dailyAttendance
+    ? Object.values(m.dailyAttendance).filter((v) => v === '📝').length
+    : 0;
+  return Math.max(m.cutiCount ?? 0, fromDaily);
+}
+
+function getEffectiveAlpaCount(m: DepartmentMember): number {
+  const fromDaily = m.dailyAttendance
+    ? Object.values(m.dailyAttendance).filter((v) => v === '❌').length
+    : 0;
+  return Math.max(m.absenCount ?? 0, fromDaily);
+}
+
 function extractBadgeNumber(badgeId: string): number {
   const m = badgeId.match(/(\d+)/);
   return m ? Number(m[1]) : 0;
@@ -228,6 +249,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   const [csvImportMode, setCsvImportMode] = useState<'replace' | 'merge'>('replace');
   const [csvMemberPreview, setCsvMemberPreview] = useState<ParsedCsvImportResult | null>(null);
   const [csvPatientPreview, setCsvPatientPreview] = useState<PatientRecord[] | null>(null);
+  const [lastCsvImportSummary, setLastCsvImportSummary] = useState<{
+    fileName: string;
+    periodLabel: string;
+    summary: ParsedCsvImportResult['summary'];
+  } | null>(null);
   const [csvUploading, setCsvUploading] = useState(false);
 
   // Laporan Bulanan State (Matching Screenshot)
@@ -502,16 +528,33 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     const attentionCount = absentCount + lateCount;
     const totalDutyHours = duties.reduce((acc, d) => acc + d.durationHours, 0);
 
-    // Salary figures across Req Gaji members
+    // Salary figures across Req Gaji & Eligible (Req Gaji + Min. 3 Hari Duty) members
     const reqGajiMembers = members.filter((m) => m.reqGaji);
     const reqGajiCount = reqGajiMembers.length;
     const belumReqGajiCount = Math.max(0, totalMembers - reqGajiCount);
     const reqGajiPct = totalMembers ? Math.round((reqGajiCount / totalMembers) * 100) : 0;
 
+    const eligibleSalaryMembers = reqGajiMembers.filter((m) => getEffectiveDutyCount(m) >= 3);
+    const eligibleSalaryCount = eligibleSalaryMembers.length;
+    const eligibleSalaryPct = totalMembers
+      ? Math.round((eligibleSalaryCount / totalMembers) * 100)
+      : 0;
+    const eligibleGajiAwal = eligibleSalaryMembers.reduce((sum, m) => sum + (m.gajiAwalNum ?? 0), 0);
+    const eligiblePotongan = eligibleSalaryMembers.reduce((sum, m) => sum + (m.potonganNum ?? 0), 0);
+    const eligibleBonus = eligibleSalaryMembers.reduce((sum, m) => sum + (m.bonusNum ?? 0), 0);
+    const eligibleWeeklySalary = eligibleSalaryMembers.reduce(
+      (sum, m) => sum + (m.totalSalaryNum ?? m.gajiAwalNum ?? 0),
+      0
+    );
+
     const gajiAwalTotal = reqGajiMembers.reduce((sum, m) => sum + (m.gajiAwalNum ?? 0), 0);
     const potonganTotal = reqGajiMembers.reduce((sum, m) => sum + (m.potonganNum ?? 0), 0);
     const bonusTotal = reqGajiMembers.reduce((sum, m) => sum + (m.bonusNum ?? 0), 0);
     const totalWeeklySalary = reqGajiMembers.reduce(
+      (sum, m) => sum + (m.totalSalaryNum ?? m.gajiAwalNum ?? 0),
+      0
+    );
+    const allMembersSalaryTotal = members.reduce(
       (sum, m) => sum + (m.totalSalaryNum ?? m.gajiAwalNum ?? 0),
       0
     );
@@ -533,10 +576,19 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     for (const m of members) {
       const mAtt = attendance.filter((a) => a.memberId === m.id);
       const mDuty = duties.filter((d) => d.memberId === m.id);
-      const hadir = mAtt.filter((a) => a.status === 'HADIR').length || m.dutyCount || 0;
+      const hadir = Math.max(
+        mAtt.filter((a) => a.status === 'HADIR').length,
+        getEffectiveDutyCount(m)
+      );
       const telat = mAtt.filter((a) => a.status === 'TERLAMBAT').length;
-      const izin = mAtt.filter((a) => a.status === 'IZIN' || a.status === 'CUTI').length || m.cutiCount || 0;
-      const alpa = mAtt.filter((a) => a.status === 'ABSEN').length || m.absenCount || 0;
+      const izin = Math.max(
+        mAtt.filter((a) => a.status === 'IZIN' || a.status === 'CUTI').length,
+        getEffectiveIzinCount(m)
+      );
+      const alpa = Math.max(
+        mAtt.filter((a) => a.status === 'ABSEN').length,
+        getEffectiveAlpaCount(m)
+      );
       const denom = hadir + telat + izin + alpa;
       const rate = denom > 0 ? Math.round(((hadir + telat) / denom) * 100) : 0;
       const hours = mDuty.reduce((acc, d) => acc + d.durationHours, 0) || hadir * 8;
@@ -548,7 +600,15 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     // Per Division / Unit breakdown
     const divisionMap = new Map<
       string,
-      { division: string; count: number; hadir: number; totalSess: number; hours: number; salary: number }
+      {
+        division: string;
+        count: number;
+        hadir: number;
+        totalSess: number;
+        hours: number;
+        salary: number;
+        eligibleSalary: number;
+      }
     >();
     for (const st of memberStats) {
       const div = st.member.division || 'Unit EMS';
@@ -559,13 +619,18 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         totalSess: 0,
         hours: 0,
         salary: 0,
+        eligibleSalary: 0,
       };
       curr.count += 1;
       curr.hadir += st.hadir + st.telat;
       curr.totalSess += st.hadir + st.telat + st.izin + st.alpa;
       curr.hours += st.hours;
       if (st.member.reqGaji) {
-        curr.salary += st.member.totalSalaryNum ?? st.member.gajiAwalNum ?? 0;
+        const memSal = st.member.totalSalaryNum ?? st.member.gajiAwalNum ?? 0;
+        curr.salary += memSal;
+        if (getEffectiveDutyCount(st.member) >= 3) {
+          curr.eligibleSalary += memSal;
+        }
       }
       divisionMap.set(div, curr);
     }
@@ -578,11 +643,14 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       .sort((a, b) => b.count - a.count);
 
     const salaryByDivision = [...divisionBreakdown]
-      .filter((d) => d.salary > 0)
-      .sort((a, b) => b.salary - a.salary)
+      .filter((d) => d.salary > 0 || d.eligibleSalary > 0)
+      .sort((a, b) => b.eligibleSalary - a.eligibleSalary || b.salary - a.salary)
       .slice(0, 6);
 
-    const maxDivSalary = Math.max(1, ...salaryByDivision.map((s) => s.salary));
+    const maxDivSalary = Math.max(
+      1,
+      ...salaryByDivision.map((s) => Math.max(s.eligibleSalary, s.salary))
+    );
 
     // Top 5 most active
     const topActive = [...memberStats]
@@ -645,10 +713,17 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       reqGajiCount,
       belumReqGajiCount,
       reqGajiPct,
+      eligibleSalaryCount,
+      eligibleSalaryPct,
+      eligibleGajiAwal,
+      eligiblePotongan,
+      eligibleBonus,
+      eligibleWeeklySalary,
       gajiAwalTotal,
       potonganTotal,
       bonusTotal,
       totalWeeklySalary,
+      allMembersSalaryTotal,
       memberStats,
       divisionBreakdown,
       salaryByDivision,
@@ -722,6 +797,13 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     const totalReqGaji = rows
       .filter((r) => r.member.reqGaji)
       .reduce((s, r) => s + (r.member.totalSalaryNum ?? r.member.gajiAwalNum ?? 0), 0);
+    const eligibleRows = rows.filter(
+      (r) => r.member.reqGaji && Math.max(r.hadir, getEffectiveDutyCount(r.member)) >= 3
+    );
+    const totalEligibleGaji = eligibleRows.reduce(
+      (s, r) => s + (r.member.totalSalaryNum ?? r.member.gajiAwalNum ?? 0),
+      0
+    );
 
     return {
       rows,
@@ -729,6 +811,8 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       avgRate,
       totalJam: Math.round(totalJam),
       totalReqGaji,
+      eligibleCount: eligibleRows.length,
+      totalEligibleGaji,
     };
   }, [attendance, duties, members, monthlyQuery, monthlyUnitFilter, selectedMonth]);
 
@@ -1353,8 +1437,15 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
           if (Array.isArray(data.csvBatches)) setCsvBatches(data.csvBatches);
           if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
           onMembersSynced(data.members);
+          if (data.summary) {
+            setLastCsvImportSummary({
+              fileName: fileNameLabel,
+              periodLabel,
+              summary: data.summary,
+            });
+          }
           setStatusMessage(
-            `Berhasil menyinkronkan ${data.summary?.totalRows ?? data.members.length} anggota dari CSV (${fileNameLabel}). Struktur Anggota diperbarui.`
+            `Berhasil menyinkronkan ${data.summary?.totalRows ?? data.members.length} anggota (${fileNameLabel}) · Layak Gaji (≥3 Duty): ${data.summary?.eligibleSalaryCount ?? 0} (${formatRupiah(data.summary?.eligibleSalaryTotal ?? 0)}).`
           );
         }
         setCsvMemberPreview(null);
@@ -1459,8 +1550,15 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       if (Array.isArray(data.dutyRecords)) setDuties(data.dutyRecords);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       onMembersSynced(data.members);
+      if (data.summary) {
+        setLastCsvImportSummary({
+          fileName: 'Data Contoh SAMD (29 Nov - 05 Des)',
+          periodLabel: csvPeriodLabel,
+          summary: data.summary,
+        });
+      }
       setStatusMessage(
-        `Struktur Anggota (${data.members.length} personel) dipulihkan dari data contoh CSV SAMD.`
+        `Struktur Anggota (${data.members.length} personel) dipulihkan dari CSV SAMD · Layak Gaji (≥3 Duty): ${data.summary?.eligibleSalaryCount ?? 0} (${formatRupiah(data.summary?.eligibleSalaryTotal ?? 0)}).`
       );
     } catch (err) {
       triggerHaptic('alert');
@@ -2513,13 +2611,18 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <div className="text-xs font-medium text-slate-500">Total Gaji Mingguan</div>
-              <div className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1.5 font-mono tabular-nums">
-                {formatRupiah(analytics.totalWeeklySalary)}
+            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/30 p-5">
+              <div className="text-xs font-medium text-slate-600">
+                Total Gaji (Req Gaji &amp; Min. 3 Duty)
               </div>
-              <div className="text-xs text-slate-500 mt-1">
-                {analytics.reqGajiCount} dari {analytics.totalMembers} anggota centang Req Gaji
+              <div className="text-2xl sm:text-3xl font-bold text-emerald-700 mt-1.5 font-mono tabular-nums">
+                {formatRupiah(analytics.eligibleWeeklySalary)}
+              </div>
+              <div className="text-xs text-slate-600 mt-1 font-mono tabular-nums">
+                {analytics.eligibleSalaryCount} / {analytics.totalMembers} anggota penuhi syarat
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                Semua Req Gaji: {analytics.reqGajiCount} ({formatRupiah(analytics.totalWeeklySalary)})
               </div>
             </div>
 
@@ -2857,48 +2960,75 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                     Rekapitulasi Gaji &amp; Status Req Gaji
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Hanya menghitung {analytics.reqGajiCount} anggota yang mencentang Req Gaji.
+                    Layak cair: {analytics.eligibleSalaryCount} / {analytics.totalMembers} anggota
+                    (Req Gaji &amp; min. 3 hari duty) · Total Req Gaji: {analytics.reqGajiCount}{' '}
+                    anggota.
                   </p>
                 </div>
-                <span className="text-sm font-mono font-bold text-slate-900 tabular-nums">
-                  {formatRupiah(analytics.totalWeeklySalary)}
-                </span>
+                <div className="text-end shrink-0">
+                  <div className="text-sm font-mono font-bold text-emerald-700 tabular-nums">
+                    {formatRupiah(analytics.eligibleWeeklySalary)}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                    Req Gaji: {formatRupiah(analytics.totalWeeklySalary)}
+                  </div>
+                </div>
               </div>
 
               <div className="grid grid-cols-3 gap-3 text-xs border-b border-slate-100 pb-3">
                 <div>
-                  <div className="text-slate-500">Gaji Awal</div>
+                  <div className="text-slate-500">Gaji Awal (≥3 Duty)</div>
                   <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
-                    {formatRupiah(analytics.gajiAwalTotal)}
+                    {formatRupiah(analytics.eligibleGajiAwal)}
                   </div>
                 </div>
                 <div>
                   <div className="text-slate-500">Potongan</div>
                   <div className="font-mono font-semibold text-rose-600 mt-0.5 tabular-nums">
-                    -{formatRupiah(analytics.potonganTotal)}
+                    -{formatRupiah(analytics.eligiblePotongan)}
                   </div>
                 </div>
                 <div>
                   <div className="text-slate-500">Bonus</div>
                   <div className="font-mono font-semibold text-emerald-600 mt-0.5 tabular-nums">
-                    +{formatRupiah(analytics.bonusTotal)}
+                    +{formatRupiah(analytics.eligibleBonus)}
                   </div>
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-slate-700">Pengajuan Req Gaji</span>
-                  <span className="font-mono text-slate-600 tabular-nums">
-                    Sudah {analytics.reqGajiCount} · Belum {analytics.belumReqGajiCount} (
-                    {analytics.reqGajiPct}%)
-                  </span>
+              <div className="space-y-2">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-emerald-800">
+                      Layak Cair (Req Gaji &amp; Min. 3 Duty)
+                    </span>
+                    <span className="font-mono text-emerald-700 font-semibold tabular-nums">
+                      {analytics.eligibleSalaryCount} / {analytics.totalMembers} (
+                      {analytics.eligibleSalaryPct}%)
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full rounded bg-slate-100 overflow-hidden">
+                    <div
+                      style={{ width: `${analytics.eligibleSalaryPct}%` }}
+                      className="h-full bg-emerald-600 rounded transition-all"
+                    />
+                  </div>
                 </div>
-                <div className="h-2.5 w-full rounded bg-slate-100 overflow-hidden">
-                  <div
-                    style={{ width: `${analytics.reqGajiPct}%` }}
-                    className="h-full bg-emerald-600 rounded transition-all"
-                  />
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-700">Total Pengajuan Req Gaji</span>
+                    <span className="font-mono text-slate-600 tabular-nums">
+                      Sudah {analytics.reqGajiCount} · Belum {analytics.belumReqGajiCount} (
+                      {analytics.reqGajiPct}%)
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded bg-slate-100 overflow-hidden">
+                    <div
+                      style={{ width: `${analytics.reqGajiPct}%` }}
+                      className="h-full bg-cyan-600 rounded transition-all"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -2908,12 +3038,17 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-slate-700">{s.division}</span>
                       <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                        {formatRupiah(s.salary)}
+                        {formatRupiah(s.eligibleSalary)}
+                        <span className="text-[11px] font-normal text-slate-500 ms-1.5">
+                          (Req: {formatRupiah(s.salary)})
+                        </span>
                       </span>
                     </div>
                     <div className="h-2 w-full rounded bg-slate-100 overflow-hidden">
                       <div
-                        style={{ width: `${Math.max(8, (s.salary / analytics.maxDivSalary) * 100)}%` }}
+                        style={{
+                          width: `${Math.max(8, (s.eligibleSalary / analytics.maxDivSalary) * 100)}%`,
+                        }}
                         className="h-full bg-amber-600 rounded"
                       />
                     </div>
@@ -3763,14 +3898,23 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                             </span>
                             <span
                               className={`text-[11px] font-mono ${
-                                m.reqGaji ? 'text-cyan-700' : 'text-slate-400'
+                                m.reqGaji
+                                  ? getEffectiveDutyCount(m) >= 3
+                                    ? 'text-emerald-700 font-semibold'
+                                    : 'text-amber-600'
+                                  : 'text-slate-400'
                               }`}
                             >
-                              {m.reqGaji ? '· Req Gaji ✓' : '· Belum Req Gaji'}
+                              {m.reqGaji
+                                ? getEffectiveDutyCount(m) >= 3
+                                  ? '· Req & ≥3 Duty ✓'
+                                  : `· Req (Duty ${getEffectiveDutyCount(m)}/3)`
+                                : '· Belum Req'}
                             </span>
                           </div>
                           <div className="text-xs text-slate-500 font-mono">
-                            {m.badgeId} · {m.rank} · {m.division}
+                            {m.badgeId} · {m.rank} · {m.division} · Duty {getEffectiveDutyCount(m)}{' '}
+                            · Izin {getEffectiveIzinCount(m)} · Alpa {getEffectiveAlpaCount(m)}
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
@@ -4020,17 +4164,109 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
             </div>
           </div>
 
-          {csvMemberPreview && !csvAutoSync && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="text-sm font-semibold text-slate-900">
-                  Pratinjau CSV Anggota ({csvMemberPreview.summary.totalRows} baris)
-                </h4>
-                <span className="text-xs font-mono text-slate-500">
-                  Hadir: {csvMemberPreview.summary.hadirCount} · Absen:{' '}
-                  {csvMemberPreview.summary.absenCount} · Req Gaji:{' '}
-                  {csvMemberPreview.summary.reqGajiCount}
+          {(csvMemberPreview || lastCsvImportSummary) && (
+            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/30 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200/60 pb-3">
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-900">
+                    {csvMemberPreview
+                      ? `Pratinjau Deteksi CSV (${csvMemberPreview.summary.totalRows} baris)`
+                      : `Hasil Sinkronisasi CSV: ${lastCsvImportSummary?.fileName} (${lastCsvImportSummary?.summary.totalRows} baris)`}
+                  </h4>
+                  <p className="text-xs text-slate-600 mt-0.5 font-mono">
+                    Format:{' '}
+                    {(csvMemberPreview?.summary ?? lastCsvImportSummary?.summary)?.detectedFormat ===
+                    'samd_absensi'
+                      ? 'Absensi & Gaji SAMD (✅ 📝 ❌ + SALARY)'
+                      : 'Roster Standar'}{' '}
+                    {(csvMemberPreview?.summary ?? lastCsvImportSummary?.summary)?.dateLabels
+                      ?.length
+                      ? `· Tanggal: ${(csvMemberPreview?.summary ?? lastCsvImportSummary?.summary)?.dateLabels.join(', ')}`
+                      : ''}
+                  </p>
+                </div>
+                <span className="text-xs font-mono text-slate-600 tabular-nums">
+                  Hadir {(csvMemberPreview?.summary ?? lastCsvImportSummary?.summary)?.hadirCount ?? 0}{' '}
+                  · Izin {(csvMemberPreview?.summary ?? lastCsvImportSummary?.summary)?.izinCount ?? 0}{' '}
+                  · Alpa {(csvMemberPreview?.summary ?? lastCsvImportSummary?.summary)?.absenCount ?? 0}
                 </span>
+              </div>
+
+              {(() => {
+                const s = (csvMemberPreview?.summary ?? lastCsvImportSummary?.summary)!;
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="rounded-lg border border-emerald-200 bg-white p-3.5">
+                      <div className="text-slate-500">Gaji Layak Cair (Req Gaji &amp; ≥3 Duty)</div>
+                      <div className="text-lg font-mono font-bold text-emerald-700 mt-1 tabular-nums">
+                        {formatRupiah(s.eligibleSalaryTotal)}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                        {s.eligibleSalaryCount} / {s.totalRows} anggota penuhi syarat
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-white p-3.5">
+                      <div className="text-slate-500">Total Centang Req Gaji</div>
+                      <div className="text-lg font-mono font-bold text-slate-900 mt-1 tabular-nums">
+                        {formatRupiah(s.totalSalaryReqGaji)}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                        {s.reqGajiCount} / {s.totalRows} anggota centang Req Gaji
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-white p-3.5">
+                      <div className="text-slate-500">Total Gaji Seluruh Roster CSV</div>
+                      <div className="text-lg font-mono font-bold text-[#0B1F3A] mt-1 tabular-nums">
+                        {formatRupiah(s.allMembersSalaryTotal)}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                        Akumulasi {s.totalRows} baris anggota
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {!csvMemberPreview && !lastCsvImportSummary && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h4 className="text-sm font-semibold text-slate-900">
+                  Ringkasan Data &amp; Gaji SAMD Aktif Saat Ini
+                </h4>
+                <span className="text-xs font-mono text-slate-500 tabular-nums">
+                  {analytics.totalMembers} personel aktif
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-3.5">
+                  <div className="text-slate-600">Gaji Layak Cair (Req Gaji &amp; ≥3 Duty)</div>
+                  <div className="text-lg font-mono font-bold text-emerald-700 mt-1 tabular-nums">
+                    {formatRupiah(analytics.eligibleWeeklySalary)}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                    {analytics.eligibleSalaryCount} / {analytics.totalMembers} anggota
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                  <div className="text-slate-600">Total Centang Req Gaji</div>
+                  <div className="text-lg font-mono font-bold text-slate-900 mt-1 tabular-nums">
+                    {formatRupiah(analytics.totalWeeklySalary)}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                    {analytics.reqGajiCount} / {analytics.totalMembers} anggota
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-white p-3.5">
+                  <div className="text-slate-600">Total Gaji Seluruh Roster</div>
+                  <div className="text-lg font-mono font-bold text-[#0B1F3A] mt-1 tabular-nums">
+                    {formatRupiah(analytics.allMembersSalaryTotal)}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                    Periode {csvPeriodLabel}
+                  </div>
+                </div>
               </div>
             </div>
           )}
@@ -4234,12 +4470,16 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
               </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <div className="text-xs font-medium text-slate-500">Total Jam Duty Bulan Ini</div>
+              <div className="text-xs font-medium text-slate-500">Total Jam Duty &amp; Gaji</div>
               <div className="text-3xl font-bold text-slate-900 mt-1.5 font-mono tabular-nums">
                 {monthlyFilteredStats.totalJam} jam
               </div>
-              <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-                Gaji Req Gaji: {formatRupiah(monthlyFilteredStats.totalReqGaji)}
+              <div className="text-xs text-emerald-700 font-semibold mt-1 font-mono tabular-nums">
+                Layak (≥3 Duty): {formatRupiah(monthlyFilteredStats.totalEligibleGaji)} (
+                {monthlyFilteredStats.eligibleCount})
+              </div>
+              <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                Semua Req Gaji: {formatRupiah(monthlyFilteredStats.totalReqGaji)}
               </div>
             </div>
           </div>

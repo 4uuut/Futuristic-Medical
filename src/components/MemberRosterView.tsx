@@ -24,6 +24,27 @@ function getMemberTotalSalary(m: DepartmentMember): number {
   return 0;
 }
 
+function getMemberDutyCount(m: DepartmentMember): number {
+  const fromDaily = m.dailyAttendance
+    ? Object.values(m.dailyAttendance).filter((v) => v === '✅').length
+    : 0;
+  return Math.max(m.dutyCount ?? 0, fromDaily);
+}
+
+function getMemberIzinCount(m: DepartmentMember): number {
+  const fromDaily = m.dailyAttendance
+    ? Object.values(m.dailyAttendance).filter((v) => v === '📝').length
+    : 0;
+  return Math.max(m.cutiCount ?? 0, fromDaily);
+}
+
+function getMemberAlpaCount(m: DepartmentMember): number {
+  const fromDaily = m.dailyAttendance
+    ? Object.values(m.dailyAttendance).filter((v) => v === '❌').length
+    : 0;
+  return Math.max(m.absenCount ?? 0, fromDaily);
+}
+
 function formatRupiah(value: number): string {
   const rounded = Math.round(value || 0);
   if (rounded < 0) return `-Rp${Math.abs(rounded).toLocaleString('id-ID')}`;
@@ -71,9 +92,9 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
     let membersWithIzin = 0;
     let membersWithAlpa = 0;
     for (const m of members) {
-      const duty = m.dutyCount ?? 0;
-      const izin = m.cutiCount ?? 0;
-      const alpa = m.absenCount ?? 0;
+      const duty = getMemberDutyCount(m);
+      const izin = getMemberIzinCount(m);
+      const alpa = getMemberAlpaCount(m);
       totalDuty += duty;
       totalIzin += izin;
       totalAlpa += alpa;
@@ -95,7 +116,7 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
 
   const overallSalarySummary = useMemo(() => {
     const reqGajiMembers = members.filter((m) => m.reqGaji);
-    const eligibleMembers = reqGajiMembers.filter((m) => (m.dutyCount ?? 0) >= 3);
+    const eligibleMembers = reqGajiMembers.filter((m) => getMemberDutyCount(m) >= 3);
     const totalReqGaji = reqGajiMembers.reduce((sum, m) => sum + getMemberTotalSalary(m), 0);
     const totalEligibleGaji = eligibleMembers.reduce(
       (sum, m) => sum + getMemberTotalSalary(m),
@@ -123,9 +144,9 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
     const q = query.trim().toLowerCase();
     const numericQ = q.replace(/[^\d]/g, '');
     return members.filter((m) => {
-      const duty = m.dutyCount ?? 0;
-      const izin = m.cutiCount ?? 0;
-      const alpa = m.absenCount ?? 0;
+      const duty = getMemberDutyCount(m);
+      const izin = getMemberIzinCount(m);
+      const alpa = getMemberAlpaCount(m);
       const isEligible = Boolean(m.reqGaji) && duty >= 3;
 
       if (tierFilter !== 'all' && m.rankTier !== tierFilter) return false;
@@ -165,9 +186,9 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
     let izin = 0;
     let alpa = 0;
     for (const m of filteredMembers) {
-      duty += m.dutyCount ?? 0;
-      izin += m.cutiCount ?? 0;
-      alpa += m.absenCount ?? 0;
+      duty += getMemberDutyCount(m);
+      izin += getMemberIzinCount(m);
+      alpa += getMemberAlpaCount(m);
     }
     return { duty, izin, alpa };
   }, [filteredMembers]);
@@ -175,7 +196,7 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
   const filteredSalarySummary = useMemo(() => {
     const totalSalary = filteredMembers.reduce((sum, m) => sum + getMemberTotalSalary(m), 0);
     const reqGajiFiltered = filteredMembers.filter((m) => m.reqGaji);
-    const eligibleFiltered = reqGajiFiltered.filter((m) => (m.dutyCount ?? 0) >= 3);
+    const eligibleFiltered = reqGajiFiltered.filter((m) => getMemberDutyCount(m) >= 3);
     const totalReqGajiFiltered = reqGajiFiltered.reduce(
       (sum, m) => sum + getMemberTotalSalary(m),
       0
@@ -571,9 +592,9 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
               {filteredMembers.map((member) => {
                 const salaryNum = getMemberTotalSalary(member);
                 const hasAdjustment = Boolean(member.bonusNum) || Boolean(member.potonganNum);
-                const dutyVal = member.dutyCount ?? 0;
-                const izinVal = member.cutiCount ?? 0;
-                const alpaVal = member.absenCount ?? 0;
+                const dutyVal = getMemberDutyCount(member);
+                const izinVal = getMemberIzinCount(member);
+                const alpaVal = getMemberAlpaCount(member);
                 return (
                   <tr
                     key={member.id}
@@ -688,9 +709,9 @@ export const MemberRosterView: React.FC<MemberRosterViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredMembers.map((member) => {
             const salaryNum = getMemberTotalSalary(member);
-            const dutyVal = member.dutyCount ?? 0;
-            const izinVal = member.cutiCount ?? 0;
-            const alpaVal = member.absenCount ?? 0;
+            const dutyVal = getMemberDutyCount(member);
+            const izinVal = getMemberIzinCount(member);
+            const alpaVal = getMemberAlpaCount(member);
             return (
               <div
                 key={member.id}
