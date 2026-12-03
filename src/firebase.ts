@@ -114,12 +114,52 @@ export function subscribeFirebaseAuth(cb: (user: User | null) => void): () => vo
   return onAuthStateChanged(auth, cb);
 }
 
+export interface CloudAdminAccessResult {
+  isAdmin: boolean;
+  isBootstrapped: boolean;
+  resolvedEmail: string;
+  missingVerifiedEmailClaim: boolean;
+}
+
+export function getResolvedCloudUserEmail(user: User | null, claimEmail?: unknown): string {
+  if (!user) return '';
+  const fromClaim = typeof claimEmail === 'string' ? claimEmail.trim() : '';
+  const fromRoot = typeof user.email === 'string' ? user.email.trim() : '';
+  const fromProvider =
+    user.providerData?.find((provider) => typeof provider?.email === 'string' && provider.email.trim().length > 0)?.email?.trim() ||
+    '';
+  return (fromClaim || fromRoot || fromProvider).toLowerCase();
+}
+
+async function ensureVerifiedCloudUser(): Promise<User | null> {
+  const user = auth.currentUser;
+  if (!user) return null;
+  if (user.emailVerified) return user;
+  try {
+    const tokenResult = await user.getIdTokenResult();
+    if (tokenResult.claims.email_verified === true) {
+      return user;
+    }
+  } catch {
+    // ignore token read failures
+  }
+  return null;
+}
+
 export async function signInCloudSyncWithGoogle(): Promise<User> {
   const provider = new GoogleAuthProvider();
+  provider.addScope('email');
+  provider.addScope('profile');
   provider.setCustomParameters({ prompt: 'select_account' });
   try {
     const cred = await signInWithPopup(auth, provider);
-    return cred.user;
+    try {
+      await cred.user.reload();
+      await cred.user.getIdTokenResult(true);
+    } catch {
+      // ignore reload/token refresh warnings and inspect current user state downstream
+    }
+    return auth.currentUser || cred.user;
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code || '';
     const message = err instanceof Error ? err.message : String(err);
@@ -140,25 +180,66 @@ export async function signOutCloudSync(): Promise<void> {
   await signOut(auth);
 }
 
-export async function checkCloudAdminAccess(user: User | null): Promise<{
-  isAdmin: boolean;
-  isBootstrapped: boolean;
-}> {
-  if (!user || !user.emailVerified) {
-    return { isAdmin: false, isBootstrapped: false };
+export async function checkCloudAdminAccess(user: User | null): Promise<CloudAdminAccessResult> {
+  if (!user) {
+    return {
+      isAdmin: false,
+      isBootstrapped: false,
+      resolvedEmail: '',
+      missingVerifiedEmailClaim: false,
+    };
   }
-  const email = (user.email || '').toLowerCase();
-  if (BOOTSTRAPPED_ADMIN_EMAILS.includes(email)) {
-    return { isAdmin: true, isBootstrapped: true };
+
+  let claimEmail: unknown = undefined;
+  let claimVerified = false;
+  try {
+    const tokenResult = await user.getIdTokenResult(true);
+    claimEmail = tokenResult.claims.email;
+    claimVerified = tokenResult.claims.email_verified === true;
+  } catch {
+    // fallback to cached user fields
   }
+
+  const resolvedEmail = getResolvedCloudUserEmail(user, claimEmail);
+  const tokenEmail = typeof claimEmail === 'string' ? claimEmail.trim().toLowerCase() : (user.email || '').trim().toLowerCase();
+  const isVerified = Boolean(claimVerified || user.emailVerified);
+
+  if (!isVerified || !tokenEmail) {
+    return {
+      isAdmin: false,
+      isBootstrapped: false,
+      resolvedEmail,
+      missingVerifiedEmailClaim: true,
+    };
+  }
+
+  if (BOOTSTRAPPED_ADMIN_EMAILS.includes(tokenEmail)) {
+    return {
+      isAdmin: true,
+      isBootstrapped: true,
+      resolvedEmail: tokenEmail,
+      missingVerifiedEmailClaim: false,
+    };
+  }
+
   const path = `admins/${user.uid}`;
   try {
     const snap = await getDoc(doc(db, 'admins', user.uid));
-    return { isAdmin: snap.exists(), isBootstrapped: false };
+    return {
+      isAdmin: snap.exists(),
+      isBootstrapped: false,
+      resolvedEmail: tokenEmail,
+      missingVerifiedEmailClaim: false,
+    };
   } catch (error) {
     // Non-admins querying their own missing doc might hit missing doc; treat permission errors as non-admin cleanly
     console.warn(`Admin registry check at ${path}:`, error);
-    return { isAdmin: false, isBootstrapped: false };
+    return {
+      isAdmin: false,
+      isBootstrapped: false,
+      resolvedEmail: tokenEmail,
+      missingVerifiedEmailClaim: false,
+    };
   }
 }
 
@@ -511,8 +592,8 @@ export async function publishRosterToFirestore(params: {
   };
   activityLog?: ActivityLogEntry;
 }): Promise<number> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) {
+  const user = await ensureVerifiedCloudUser();
+  if (!user) {
     throw new Error('Silakan masuk dengan Google Cloud Sync terlebih dahulu agar data tersinkron ke Vercel.');
   }
 
@@ -701,8 +782,8 @@ export async function rollbackBatchInFirestore(
   attendanceRecords: AttendanceRecord[];
   dutyRecords: DutyRecord[];
 } | null> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) {
+  const user = await ensureVerifiedCloudUser();
+  if (!user) {
     throw new Error('Masuk dengan Google Cloud Sync terlebih dahulu untuk rollback lintas deployment.');
   }
 
@@ -786,8 +867,8 @@ export async function publishSiteConfigToFirestore(
   config: SiteConfigOverride,
   actorName: string
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) return;
+  const user = await ensureVerifiedCloudUser();
+  if (!user) return;
   const path = 'samd_site_config/current';
   try {
     await setDoc(doc(db, 'samd_site_config', 'current'), {
@@ -813,8 +894,8 @@ export async function publishPublicHubToFirestore(
   hub: PublicInfoHubData,
   actorName: string
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) return;
+  const user = await ensureVerifiedCloudUser();
+  if (!user) return;
   const path = 'samd_public_hub/current';
   try {
     await setDoc(doc(db, 'samd_public_hub', 'current'), {
@@ -840,8 +921,8 @@ export async function publishPublicHubToFirestore(
 }
 
 export async function deleteActivityLogInFirestore(logId: string): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) return;
+  const user = await ensureVerifiedCloudUser();
+  if (!user) return;
   const safeId = sanitizeId(logId, 'log');
   try {
     await deleteDoc(doc(db, 'samd_activity_logs', safeId));
@@ -851,8 +932,8 @@ export async function deleteActivityLogInFirestore(logId: string): Promise<void>
 }
 
 export async function clearActivityLogsInFirestore(isBootstrapped: boolean): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) return;
+  const user = await ensureVerifiedCloudUser();
+  if (!user) return;
   try {
     const q = isBootstrapped
       ? query(collection(db, 'samd_activity_logs'), limit(100))
@@ -878,8 +959,8 @@ export async function ensureCloudInitialSeed(params: {
   actorName: string;
   latestBatch?: CsvBatchRecord;
 }): Promise<boolean> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified || params.members.length === 0) return false;
+  const user = await ensureVerifiedCloudUser();
+  if (!user || params.members.length === 0) return false;
   let exists = false;
   try {
     const metaSnap = await getDocFromServer(doc(db, 'samd_public_meta', 'current'));

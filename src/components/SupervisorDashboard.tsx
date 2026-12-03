@@ -59,6 +59,7 @@ import {
   clearActivityLogsInFirestore,
   deleteActivityLogInFirestore,
   ensureCloudInitialSeed,
+  getResolvedCloudUserEmail,
   publishPublicHubToFirestore,
   publishRosterToFirestore,
   publishSiteConfigToFirestore,
@@ -68,6 +69,7 @@ import {
   subscribeAdminCloudSync,
   subscribeFirebaseAuth,
   subscribePublicCloudSync,
+  type CloudAdminAccessResult,
   type CloudPublicMeta,
 } from '../firebase';
 
@@ -195,10 +197,12 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
 
   // Firebase Cross-Deployment Cloud Sync (AI Studio <-> Vercel)
   const [cloudUser, setCloudUser] = useState<User | null>(null);
-  const [cloudAdminAccess, setCloudAdminAccess] = useState<{
-    isAdmin: boolean;
-    isBootstrapped: boolean;
-  }>({ isAdmin: false, isBootstrapped: false });
+  const [cloudAdminAccess, setCloudAdminAccess] = useState<CloudAdminAccessResult>({
+    isAdmin: false,
+    isBootstrapped: false,
+    resolvedEmail: '',
+    missingVerifiedEmailClaim: false,
+  });
   const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
   const [cloudMeta, setCloudMeta] = useState<CloudPublicMeta | null>(null);
   const hasCloudRosterRef = useRef(false);
@@ -709,17 +713,24 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       setCloudUser(user);
       const access = await checkCloudAdminAccess(user);
       setCloudAdminAccess(access);
+      const emailLabel = access.resolvedEmail || getResolvedCloudUserEmail(user);
       if (!access.isAdmin) {
         triggerHaptic('alert');
-        setDataError(
-          `Akun Google ${user.email || ''} belum memiliki izin Admin Cloud Sync. Gunakan akun admin terdaftar (bisma4qmal7@gmail.com / hpopporeno84g@gmail.com).`
-        );
+        if (access.missingVerifiedEmailClaim) {
+          setDataError(
+            `Login Google${emailLabel ? ` (${emailLabel})` : ''} belum membawa klaim email_verified di Firebase Auth. Buka Firebase Console → Authentication → Settings → User account linking → pilih "Link accounts that use the same email" (Simpan), lalu hapus baris user yang Email-nya kosong (—) di Authentication → Users dan klik Hubungkan Cloud Sync lagi.`
+          );
+        } else {
+          setDataError(
+            `Akun Google ${emailLabel || '(tanpa email)'} belum memiliki izin Admin Cloud Sync. Gunakan akun admin terdaftar (bisma4qmal7@gmail.com / hpopporeno84g@gmail.com).`
+          );
+        }
         return;
       }
       cloudSeedAttemptedRef.current = false;
       triggerHaptic('sync');
       setStatusMessage(
-        `Cloud Sync terhubung (${user.email}). Setiap upload CSV & perubahan data kini otomatis sinkron antara AI Studio & Vercel.`
+        `Cloud Sync terhubung (${emailLabel || 'Admin'}). Setiap upload CSV & perubahan data kini otomatis sinkron antara AI Studio & Vercel.`
       );
     } catch (err) {
       triggerHaptic('alert');
@@ -734,7 +745,12 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     try {
       await signOutCloudSync();
       setCloudUser(null);
-      setCloudAdminAccess({ isAdmin: false, isBootstrapped: false });
+      setCloudAdminAccess({
+        isAdmin: false,
+        isBootstrapped: false,
+        resolvedEmail: '',
+        missingVerifiedEmailClaim: false,
+      });
       triggerHaptic('tap');
       setStatusMessage('Sesi Cloud Sync Google diputus.');
     } catch (err) {
@@ -2872,7 +2888,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
               haptic="sync"
               disabled={cloudSyncBusy}
               onClick={handlePushActiveRosterToCloud}
-              title={`Cloud Sync aktif (${cloudUser.email}) — klik untuk push ulang data ke Vercel`}
+              title={`Cloud Sync aktif (${cloudAdminAccess.resolvedEmail || getResolvedCloudUserEmail(cloudUser) || 'Admin'}) — klik untuk push ulang data ke Vercel`}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold whitespace-nowrap shrink-0"
             >
               <Cloud className="w-3.5 h-3.5" />
@@ -4634,7 +4650,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                 <div>
                   <div className="font-semibold text-slate-900">
                     {cloudUser && cloudAdminAccess.isAdmin
-                      ? `Cloud Sync Lintas Deployment Aktif (${cloudUser.email})`
+                      ? `Cloud Sync Lintas Deployment Aktif (${cloudAdminAccess.resolvedEmail || getResolvedCloudUserEmail(cloudUser) || 'Admin'})`
                       : 'Aktifkan Cloud Sync Lintas Deployment (AI Studio ↔ Vercel)'}
                   </div>
                   <p className="text-[11px] text-slate-600 mt-0.5">
