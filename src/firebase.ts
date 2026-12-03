@@ -41,7 +41,10 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'bisma4qmal7@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAILS = [
+  'bisma4qmal7@gmail.com',
+  'hpopporeno84g@gmail.com',
+];
 const CHUNK_SIZE = 120;
 
 export enum OperationType {
@@ -114,8 +117,23 @@ export function subscribeFirebaseAuth(cb: (user: User | null) => void): () => vo
 export async function signInCloudSyncWithGoogle(): Promise<User> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
-  return cred.user;
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    return cred.user;
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    const message = err instanceof Error ? err.message : String(err);
+    if (code === 'auth/unauthorized-domain' || message.includes('auth/unauthorized-domain')) {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      throw new Error(
+        `Domain "${host}" belum terdaftar di Firebase Auth. Buka Firebase Console (project: ${firebaseConfig.projectId}) → Authentication → Settings → Authorized domains → Add domain "${host}".`
+      );
+    }
+    if (code === 'auth/popup-blocked' || message.includes('auth/popup-blocked')) {
+      throw new Error('Popup login Google diblokir browser. Izinkan popup untuk situs ini lalu coba lagi.');
+    }
+    throw err;
+  }
 }
 
 export async function signOutCloudSync(): Promise<void> {
@@ -130,7 +148,7 @@ export async function checkCloudAdminAccess(user: User | null): Promise<{
     return { isAdmin: false, isBootstrapped: false };
   }
   const email = (user.email || '').toLowerCase();
-  if (email === BOOTSTRAPPED_ADMIN_EMAIL) {
+  if (BOOTSTRAPPED_ADMIN_EMAILS.includes(email)) {
     return { isAdmin: true, isBootstrapped: true };
   }
   const path = `admins/${user.uid}`;

@@ -712,7 +712,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       if (!access.isAdmin) {
         triggerHaptic('alert');
         setDataError(
-          `Akun Google ${user.email || ''} belum memiliki izin Admin Cloud Sync. Gunakan akun bisma4qmal7@gmail.com.`
+          `Akun Google ${user.email || ''} belum memiliki izin Admin Cloud Sync. Gunakan akun admin terdaftar (bisma4qmal7@gmail.com / hpopporeno84g@gmail.com).`
         );
         return;
       }
