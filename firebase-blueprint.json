@@ -1,0 +1,454 @@
+{
+  "entities": {
+    "AdminAccount": {
+      "title": "AdminAccount",
+      "description": "Authorized Google supervisor or administrator allowed to publish CSV and configuration updates to cloud sync.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "supervisor"]
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "addedByUid", "createdAt"]
+    },
+    "PublicSyncMeta": {
+      "title": "PublicSyncMeta",
+      "description": "Public cloud sync metadata describing active roster chunks and latest CSV summary.",
+      "type": "object",
+      "properties": {
+        "isPublic": {
+          "type": "boolean"
+        },
+        "syncVersion": {
+          "type": "integer"
+        },
+        "memberChunkCount": {
+          "type": "integer"
+        },
+        "attendanceChunkCount": {
+          "type": "integer"
+        },
+        "dutyChunkCount": {
+          "type": "integer"
+        },
+        "totalMembers": {
+          "type": "integer"
+        },
+        "lastFileName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "lastPeriodLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "lastSummary": {
+          "type": "object"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "isPublic",
+        "syncVersion",
+        "memberChunkCount",
+        "attendanceChunkCount",
+        "dutyChunkCount",
+        "totalMembers",
+        "lastFileName",
+        "lastPeriodLabel",
+        "lastSummary",
+        "updatedBy",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "RosterChunk": {
+      "title": "RosterChunk",
+      "description": "Chunked public non-PII array of members, attendance rows, or duty logs to stay safely below Firestore 1MB doc limits.",
+      "type": "object",
+      "properties": {
+        "isPublic": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["members", "attendance", "duties"]
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "syncVersion": {
+          "type": "integer"
+        },
+        "items": {
+          "type": "array"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["isPublic", "kind", "chunkIndex", "syncVersion", "items", "updatedByUid", "updatedAt"]
+    },
+    "SiteConfigDoc": {
+      "title": "SiteConfigDoc",
+      "description": "Public hospital branding, portal headings, and emergency alert configuration.",
+      "type": "object",
+      "properties": {
+        "isPublic": {
+          "type": "boolean"
+        },
+        "departmentName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "heroTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "heroTagline": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "heroMission": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "portalHeading": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "announcementTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "announcementBody": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "alertStatus": {
+          "type": "string",
+          "enum": ["NORMAL", "SIAGA", "DARURAT"]
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "isPublic",
+        "departmentName",
+        "heroTitle",
+        "heroTagline",
+        "heroMission",
+        "portalHeading",
+        "announcementTitle",
+        "announcementBody",
+        "alertStatus",
+        "updatedBy",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "PublicHubDoc": {
+      "title": "PublicHubDoc",
+      "description": "Public medical hub data including news, service fees, emergency contacts, regulations, and recruitment config.",
+      "type": "object",
+      "properties": {
+        "isPublic": {
+          "type": "boolean"
+        },
+        "news": {
+          "type": "array"
+        },
+        "serviceFees": {
+          "type": "array"
+        },
+        "emergencyContacts": {
+          "type": "array"
+        },
+        "regulations": {
+          "type": "array"
+        },
+        "recruitment": {
+          "type": "object"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "isPublic",
+        "news",
+        "serviceFees",
+        "emergencyContacts",
+        "regulations",
+        "recruitment",
+        "updatedBy",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "CsvBatchDoc": {
+      "title": "CsvBatchDoc",
+      "description": "Metadata for an uploaded CSV batch enabling cross-deployment upload history and rollback.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "periodLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "sheetStartDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "rowCount": {
+          "type": "integer"
+        },
+        "uploadedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "uploadedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["replace", "merge"]
+        },
+        "prevMemberChunkCount": {
+          "type": "integer"
+        },
+        "prevAttendanceChunkCount": {
+          "type": "integer"
+        },
+        "prevDutyChunkCount": {
+          "type": "integer"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "fileName",
+        "periodLabel",
+        "sheetStartDate",
+        "rowCount",
+        "uploadedBy",
+        "uploadedAt",
+        "mode",
+        "prevMemberChunkCount",
+        "prevAttendanceChunkCount",
+        "prevDutyChunkCount",
+        "ownerUid",
+        "createdAt"
+      ]
+    },
+    "BatchSnapshotChunk": {
+      "title": "BatchSnapshotChunk",
+      "description": "Chunked pre-upload rollback snapshot linked to a CsvBatchDoc.",
+      "type": "object",
+      "properties": {
+        "batchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["members", "attendance", "duties"]
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "items": {
+          "type": "array"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["batchId", "kind", "chunkIndex", "items", "ownerUid", "createdAt"]
+    },
+    "ActivityLogDoc": {
+      "title": "ActivityLogDoc",
+      "description": "Supervisor audit log entry persisted across deployments.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "timestamp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "actor", "action", "detail", "timestamp", "ownerUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminAccount" },
+      "description": "Verified administrator/supervisor accounts allowed to sync cloud state."
+    },
+    "/samd_public_meta/{docId}": {
+      "schema": { "$ref": "#/entities/PublicSyncMeta" },
+      "description": "Public cloud sync metadata (document ID: current)."
+    },
+    "/samd_roster_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/RosterChunk" },
+      "description": "Chunked public roster, attendance, and duty documents."
+    },
+    "/samd_site_config/{docId}": {
+      "schema": { "$ref": "#/entities/SiteConfigDoc" },
+      "description": "Public hospital branding and emergency alert settings."
+    },
+    "/samd_public_hub/{docId}": {
+      "schema": { "$ref": "#/entities/PublicHubDoc" },
+      "description": "Public hospital news, recruitment, tariff, contact, and regulation lists."
+    },
+    "/samd_csv_batches/{batchId}": {
+      "schema": { "$ref": "#/entities/CsvBatchDoc" },
+      "description": "CSV upload batch history for cross-deployment rollback."
+    },
+    "/samd_batch_snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/BatchSnapshotChunk" },
+      "description": "Chunked pre-upload rollback data for CSV batches."
+    },
+    "/samd_activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLogDoc" },
+      "description": "Supervisor audit activity logs."
+    }
+  }
+}

@@ -1,0 +1,382 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'bisma4qmal7@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidMapList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is map);
+    }
+
+    // Validation Helpers (Blueprint-aligned)
+    function isValidAdminAccount(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'addedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'addedByUid', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        isBoundedString(data.email, 3, 120) &&
+        isBoundedString(data.displayName, 1, 120) &&
+        data.role in ['admin', 'supervisor'] &&
+        isValidId(data.addedByUid) &&
+        data.addedByUid == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPublicSyncMeta(data) {
+      return data.keys().hasAll([
+          'isPublic',
+          'syncVersion',
+          'memberChunkCount',
+          'attendanceChunkCount',
+          'dutyChunkCount',
+          'totalMembers',
+          'lastFileName',
+          'lastPeriodLabel',
+          'lastSummary',
+          'updatedBy',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'isPublic',
+          'syncVersion',
+          'memberChunkCount',
+          'attendanceChunkCount',
+          'dutyChunkCount',
+          'totalMembers',
+          'lastFileName',
+          'lastPeriodLabel',
+          'lastSummary',
+          'updatedBy',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        data.isPublic == true &&
+        data.syncVersion is int &&
+        data.syncVersion >= 1 &&
+        data.memberChunkCount is int &&
+        data.memberChunkCount >= 0 &&
+        data.memberChunkCount <= 50 &&
+        data.attendanceChunkCount is int &&
+        data.attendanceChunkCount >= 0 &&
+        data.attendanceChunkCount <= 100 &&
+        data.dutyChunkCount is int &&
+        data.dutyChunkCount >= 0 &&
+        data.dutyChunkCount <= 50 &&
+        data.totalMembers is int &&
+        data.totalMembers >= 0 &&
+        data.totalMembers <= 10000 &&
+        isBoundedString(data.lastFileName, 0, 140) &&
+        isBoundedString(data.lastPeriodLabel, 0, 80) &&
+        data.lastSummary is map &&
+        isBoundedString(data.updatedBy, 1, 120) &&
+        isValidId(data.updatedByUid) &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidRosterChunk(data) {
+      return data.keys().hasAll(['isPublic', 'kind', 'chunkIndex', 'syncVersion', 'items', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['isPublic', 'kind', 'chunkIndex', 'syncVersion', 'items', 'updatedByUid', 'updatedAt']) &&
+        data.isPublic == true &&
+        data.kind in ['members', 'attendance', 'duties'] &&
+        data.chunkIndex is int &&
+        data.chunkIndex >= 0 &&
+        data.chunkIndex <= 100 &&
+        data.syncVersion is int &&
+        data.syncVersion >= 1 &&
+        isValidMapList(data.items, 200) &&
+        isValidId(data.updatedByUid) &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidSiteConfigDoc(data) {
+      return data.keys().hasAll([
+          'isPublic',
+          'departmentName',
+          'heroTitle',
+          'heroTagline',
+          'heroMission',
+          'portalHeading',
+          'announcementTitle',
+          'announcementBody',
+          'alertStatus',
+          'updatedBy',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'isPublic',
+          'departmentName',
+          'heroTitle',
+          'heroTagline',
+          'heroMission',
+          'portalHeading',
+          'announcementTitle',
+          'announcementBody',
+          'alertStatus',
+          'updatedBy',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        data.isPublic == true &&
+        isBoundedString(data.departmentName, 0, 80) &&
+        isBoundedString(data.heroTitle, 0, 120) &&
+        isBoundedString(data.heroTagline, 0, 240) &&
+        isBoundedString(data.heroMission, 0, 600) &&
+        isBoundedString(data.portalHeading, 0, 100) &&
+        isBoundedString(data.announcementTitle, 0, 140) &&
+        isBoundedString(data.announcementBody, 0, 800) &&
+        data.alertStatus in ['NORMAL', 'SIAGA', 'DARURAT'] &&
+        isBoundedString(data.updatedBy, 1, 120) &&
+        isValidId(data.updatedByUid) &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidPublicHubDoc(data) {
+      return data.keys().hasAll([
+          'isPublic',
+          'news',
+          'serviceFees',
+          'emergencyContacts',
+          'regulations',
+          'recruitment',
+          'updatedBy',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'isPublic',
+          'news',
+          'serviceFees',
+          'emergencyContacts',
+          'regulations',
+          'recruitment',
+          'updatedBy',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        data.isPublic == true &&
+        isValidMapList(data.news, 40) &&
+        isValidMapList(data.serviceFees, 60) &&
+        isValidMapList(data.emergencyContacts, 40) &&
+        isValidMapList(data.regulations, 40) &&
+        data.recruitment is map &&
+        isBoundedString(data.updatedBy, 1, 120) &&
+        isValidId(data.updatedByUid) &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidCsvBatchDoc(data, batchId) {
+      return data.keys().hasAll([
+          'id',
+          'fileName',
+          'periodLabel',
+          'sheetStartDate',
+          'rowCount',
+          'uploadedBy',
+          'uploadedAt',
+          'mode',
+          'prevMemberChunkCount',
+          'prevAttendanceChunkCount',
+          'prevDutyChunkCount',
+          'ownerUid',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'fileName',
+          'periodLabel',
+          'sheetStartDate',
+          'rowCount',
+          'uploadedBy',
+          'uploadedAt',
+          'mode',
+          'prevMemberChunkCount',
+          'prevAttendanceChunkCount',
+          'prevDutyChunkCount',
+          'ownerUid',
+          'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == batchId &&
+        isBoundedString(data.fileName, 1, 140) &&
+        isBoundedString(data.periodLabel, 1, 80) &&
+        isBoundedString(data.sheetStartDate, 0, 20) &&
+        data.rowCount is int &&
+        data.rowCount >= 0 &&
+        data.rowCount <= 50000 &&
+        isBoundedString(data.uploadedBy, 1, 120) &&
+        isBoundedString(data.uploadedAt, 1, 40) &&
+        data.mode in ['replace', 'merge'] &&
+        data.prevMemberChunkCount is int &&
+        data.prevMemberChunkCount >= 0 &&
+        data.prevMemberChunkCount <= 50 &&
+        data.prevAttendanceChunkCount is int &&
+        data.prevAttendanceChunkCount >= 0 &&
+        data.prevAttendanceChunkCount <= 100 &&
+        data.prevDutyChunkCount is int &&
+        data.prevDutyChunkCount >= 0 &&
+        data.prevDutyChunkCount <= 50 &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBatchSnapshotChunk(data) {
+      return data.keys().hasAll(['batchId', 'kind', 'chunkIndex', 'items', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['batchId', 'kind', 'chunkIndex', 'items', 'ownerUid', 'createdAt']) &&
+        isValidId(data.batchId) &&
+        data.kind in ['members', 'attendance', 'duties'] &&
+        data.chunkIndex is int &&
+        data.chunkIndex >= 0 &&
+        data.chunkIndex <= 100 &&
+        isValidMapList(data.items, 200) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActivityLogDoc(data, logId) {
+      return data.keys().hasAll(['id', 'actor', 'action', 'detail', 'timestamp', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'actor', 'action', 'detail', 'timestamp', 'ownerUid', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.id == logId &&
+        isBoundedString(data.actor, 1, 120) &&
+        isBoundedString(data.action, 1, 100) &&
+        isBoundedString(data.detail, 1, 500) &&
+        isBoundedString(data.timestamp, 1, 40) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    // Startup connection check path
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Admin registry (Strict PII protection)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isVerifiedUser() && (request.auth.uid == uid || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(uid) && isBootstrappedAdmin() && isValidAdminAccount(incoming(), uid) && incoming().createdAt == request.time;
+      allow update: if isValidId(uid) && isBootstrappedAdmin() && isValidAdminAccount(incoming(), uid) && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role']);
+      allow delete: if isValidId(uid) && isBootstrappedAdmin();
+    }
+
+    // Public sync metadata (non-PII, direct get only)
+    match /samd_public_meta/{docId} {
+      allow get: if isValidId(docId) && (resource == null || existing().isPublic == true);
+      allow create: if isValidId(docId) && isAdmin() && isValidPublicSyncMeta(incoming());
+      allow update: if isValidId(docId) && isAdmin() && isValidPublicSyncMeta(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly([
+        'isPublic', 'syncVersion', 'memberChunkCount', 'attendanceChunkCount', 'dutyChunkCount',
+        'totalMembers', 'lastFileName', 'lastPeriodLabel', 'lastSummary', 'updatedBy', 'updatedByUid', 'updatedAt'
+      ]);
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    // Chunked public roster, attendance & duty records (non-PII, direct get only)
+    match /samd_roster_chunks/{chunkId} {
+      allow get: if isValidId(chunkId) && (resource == null || existing().isPublic == true);
+      allow create: if isValidId(chunkId) && isAdmin() && isValidRosterChunk(incoming());
+      allow update: if isValidId(chunkId) && isAdmin() && isValidRosterChunk(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly([
+        'isPublic', 'kind', 'chunkIndex', 'syncVersion', 'items', 'updatedByUid', 'updatedAt'
+      ]);
+      allow delete: if isValidId(chunkId) && isAdmin();
+    }
+
+    // Public hospital site configuration
+    match /samd_site_config/{docId} {
+      allow get: if isValidId(docId) && (resource == null || existing().isPublic == true);
+      allow create: if isValidId(docId) && isAdmin() && isValidSiteConfigDoc(incoming());
+      allow update: if isValidId(docId) && isAdmin() && isValidSiteConfigDoc(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly([
+        'isPublic', 'departmentName', 'heroTitle', 'heroTagline', 'heroMission', 'portalHeading',
+        'announcementTitle', 'announcementBody', 'alertStatus', 'updatedBy', 'updatedByUid', 'updatedAt'
+      ]);
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    // Public news, recruitment, tariff, contacts, regulations
+    match /samd_public_hub/{docId} {
+      allow get: if isValidId(docId) && (resource == null || existing().isPublic == true);
+      allow create: if isValidId(docId) && isAdmin() && isValidPublicHubDoc(incoming());
+      allow update: if isValidId(docId) && isAdmin() && isValidPublicHubDoc(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly([
+        'isPublic', 'news', 'serviceFees', 'emergencyContacts', 'regulations', 'recruitment', 'updatedBy', 'updatedByUid', 'updatedAt'
+      ]);
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    // CSV upload batches (Admin-only)
+    match /samd_csv_batches/{batchId} {
+      allow get: if isValidId(batchId) && isAdmin();
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(batchId) && isAdmin() && isValidCsvBatchDoc(incoming(), batchId) && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(batchId) && isAdmin();
+    }
+
+    // Pre-upload CSV rollback snapshots (Admin-only)
+    match /samd_batch_snapshots/{snapshotId} {
+      allow get: if isValidId(snapshotId) && isAdmin();
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(snapshotId) && isAdmin() && isValidBatchSnapshotChunk(incoming()) && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(snapshotId) && isAdmin();
+    }
+
+    // Activity logs (Admin-only)
+    match /samd_activity_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(logId) && isAdmin() && isValidActivityLogDoc(incoming(), logId) && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+  }
+}

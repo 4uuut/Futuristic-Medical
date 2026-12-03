@@ -37,6 +37,7 @@ import {
   type PublicInfoTab,
 } from './components/PublicInfoHubView';
 import { CitizenRulesView } from './components/CitizenRulesView';
+import { subscribePublicCloudSync } from './firebase';
 
 const NAV_ORDER: Array<Exclude<NavSection, 'supervisor'>> = [
   'home',
@@ -147,6 +148,9 @@ export default function App() {
   const lastSiteConfigTsRef = useRef<number>(0);
   const lastPublicHubTsRef = useRef<number>(0);
   const lastMembersSyncTsRef = useRef<number>(0);
+  const hasCloudRosterRef = useRef<boolean>(false);
+  const hasCloudSiteConfigRef = useRef<boolean>(false);
+  const hasCloudPublicHubRef = useRef<boolean>(false);
 
   const t = TRANSLATIONS[language];
 
@@ -159,31 +163,57 @@ export default function App() {
     setGlobalHapticMode(hapticMode);
   }, [hapticMode]);
 
-  const applySiteConfigIfFresher = useCallback((cfg: SiteConfigOverride, tsOverride?: number) => {
-    const incomingTs = tsOverride ?? (cfg.updatedAt ? Date.parse(cfg.updatedAt) || Date.now() : Date.now());
-    if (incomingTs >= lastSiteConfigTsRef.current) {
-      lastSiteConfigTsRef.current = incomingTs;
-      setSiteConfig(cfg);
-    }
-  }, []);
+  const applySiteConfigIfFresher = useCallback(
+    (cfg: SiteConfigOverride, tsOverride?: number, fromCloud = false) => {
+      if (fromCloud) {
+        hasCloudSiteConfigRef.current = true;
+      } else if (hasCloudSiteConfigRef.current && !tsOverride) {
+        return;
+      }
+      const incomingTs =
+        tsOverride ?? (cfg.updatedAt ? Date.parse(cfg.updatedAt) || Date.now() : Date.now());
+      if (fromCloud || incomingTs >= lastSiteConfigTsRef.current) {
+        lastSiteConfigTsRef.current = Math.max(lastSiteConfigTsRef.current, incomingTs);
+        setSiteConfig(cfg);
+      }
+    },
+    []
+  );
 
-  const applyPublicHubIfFresher = useCallback((hub: PublicInfoHubData, tsOverride?: number) => {
-    const incomingTs = tsOverride ?? (hub.updatedAt ? Date.parse(hub.updatedAt) || Date.now() : Date.now());
-    if (incomingTs >= lastPublicHubTsRef.current) {
-      lastPublicHubTsRef.current = incomingTs;
-      setPublicHub(hub);
-    }
-  }, []);
+  const applyPublicHubIfFresher = useCallback(
+    (hub: PublicInfoHubData, tsOverride?: number, fromCloud = false) => {
+      if (fromCloud) {
+        hasCloudPublicHubRef.current = true;
+      } else if (hasCloudPublicHubRef.current && !tsOverride) {
+        return;
+      }
+      const incomingTs =
+        tsOverride ?? (hub.updatedAt ? Date.parse(hub.updatedAt) || Date.now() : Date.now());
+      if (fromCloud || incomingTs >= lastPublicHubTsRef.current) {
+        lastPublicHubTsRef.current = Math.max(lastPublicHubTsRef.current, incomingTs);
+        setPublicHub(hub);
+      }
+    },
+    []
+  );
 
-  const applyMembersIfFresher = useCallback((list: DepartmentMember[], tsOverride?: number) => {
-    const incomingTs = tsOverride ?? Date.now();
-    if (incomingTs >= lastMembersSyncTsRef.current) {
-      lastMembersSyncTsRef.current = incomingTs;
-      setMembers(list);
-    }
-  }, []);
+  const applyMembersIfFresher = useCallback(
+    (list: DepartmentMember[], tsOverride?: number, fromCloud = false) => {
+      if (fromCloud) {
+        hasCloudRosterRef.current = true;
+      } else if (hasCloudRosterRef.current && !tsOverride) {
+        return;
+      }
+      const incomingTs = tsOverride ?? Date.now();
+      if (fromCloud || incomingTs >= lastMembersSyncTsRef.current) {
+        lastMembersSyncTsRef.current = Math.max(lastMembersSyncTsRef.current, incomingTs);
+        setMembers(list);
+      }
+    },
+    []
+  );
 
-  // Initial load + Live Real-Time SSE Sync for records, members, and website info overrides
+  // Initial load + Live Real-Time SSE + Firestore Cross-Deployment Sync
   useEffect(() => {
     let active = true;
     fetch('/api/records')
@@ -204,7 +234,7 @@ export default function App() {
     fetch('/api/members')
       .then((res) => res.json())
       .then((data) => {
-        if (active && Array.isArray(data.members)) {
+        if (active && Array.isArray(data.members) && !hasCloudRosterRef.current) {
           applyMembersIfFresher(data.members, Date.now());
         }
       })
@@ -215,7 +245,7 @@ export default function App() {
     fetch('/api/site-config')
       .then((res) => res.json())
       .then((data) => {
-        if (active && data.siteConfig) {
+        if (active && data.siteConfig && !hasCloudSiteConfigRef.current) {
           applySiteConfigIfFresher(data.siteConfig);
         }
       })
@@ -224,11 +254,30 @@ export default function App() {
     fetch('/api/public-hub')
       .then((res) => res.json())
       .then((data) => {
-        if (active && data.publicHub) {
+        if (active && data.publicHub && !hasCloudPublicHubRef.current) {
           applyPublicHubIfFresher(data.publicHub);
         }
       })
       .catch(() => {});
+
+    const unsubCloud = subscribePublicCloudSync({
+      onRosterSynced: ({ members: cloudMembers, meta }) => {
+        if (!active || cloudMembers.length === 0) return;
+        applyMembersIfFresher(cloudMembers, meta.updatedAtMs || Date.now(), true);
+        setSseConnected(true);
+      },
+      onSiteConfigSynced: (cloudCfg, updatedAtMs) => {
+        if (!active) return;
+        applySiteConfigIfFresher(cloudCfg, updatedAtMs || Date.now(), true);
+      },
+      onPublicHubSynced: (cloudHub, updatedAtMs) => {
+        if (!active) return;
+        applyPublicHubIfFresher(cloudHub, updatedAtMs || Date.now(), true);
+      },
+      onError: (err) => {
+        console.warn('Firestore public sync warning:', err.message);
+      },
+    });
 
     const eventSource = new EventSource('/api/records/stream');
     eventSource.onopen = () => {
@@ -241,17 +290,17 @@ export default function App() {
         if (parsed.type === 'connected') {
           setSseConnected(true);
         }
-        if (parsed.siteConfig) {
+        if (parsed.siteConfig && !hasCloudSiteConfigRef.current) {
           if (parsed.type !== 'connected' || lastSiteConfigTsRef.current === 0) {
             applySiteConfigIfFresher(parsed.siteConfig);
           }
         }
-        if (parsed.publicHub) {
+        if (parsed.publicHub && !hasCloudPublicHubRef.current) {
           if (parsed.type !== 'connected' || lastPublicHubTsRef.current === 0) {
             applyPublicHubIfFresher(parsed.publicHub);
           }
         }
-        if (Array.isArray(parsed.members)) {
+        if (Array.isArray(parsed.members) && !hasCloudRosterRef.current) {
           if (parsed.type === 'members_updated') {
             applyMembersIfFresher(parsed.members, eventTs || Date.now());
           } else if (parsed.type === 'connected' && lastMembersSyncTsRef.current === 0) {
@@ -300,6 +349,7 @@ export default function App() {
 
     return () => {
       active = false;
+      unsubCloud();
       eventSource.close();
       window.removeEventListener('popstate', handlePopState);
     };

@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Cloud,
+  CloudOff,
   Download,
   Edit3,
   Eye,
@@ -24,6 +26,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import type {
   ActivityLogEntry,
   AttendanceRecord,
@@ -51,6 +54,22 @@ import {
   parsePatientsCsv,
   type ParsedCsvImportResult,
 } from '../utils/samdCsvParser';
+import {
+  checkCloudAdminAccess,
+  clearActivityLogsInFirestore,
+  deleteActivityLogInFirestore,
+  ensureCloudInitialSeed,
+  publishPublicHubToFirestore,
+  publishRosterToFirestore,
+  publishSiteConfigToFirestore,
+  rollbackBatchInFirestore,
+  signInCloudSyncWithGoogle,
+  signOutCloudSync,
+  subscribeAdminCloudSync,
+  subscribeFirebaseAuth,
+  subscribePublicCloudSync,
+  type CloudPublicMeta,
+} from '../firebase';
 
 interface SupervisorDashboardProps {
   authToken: string | null;
@@ -173,6 +192,42 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   const [csvBatches, setCsvBatches] = useState<CsvBatchRecord[]>([]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
+
+  // Firebase Cross-Deployment Cloud Sync (AI Studio <-> Vercel)
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudAdminAccess, setCloudAdminAccess] = useState<{
+    isAdmin: boolean;
+    isBootstrapped: boolean;
+  }>({ isAdmin: false, isBootstrapped: false });
+  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
+  const [cloudMeta, setCloudMeta] = useState<CloudPublicMeta | null>(null);
+  const hasCloudRosterRef = useRef(false);
+  const hasCloudSiteConfigRef = useRef(false);
+  const hasCloudPublicHubRef = useRef(false);
+  const hasCloudBatchesRef = useRef(false);
+  const hasCloudLogsRef = useRef(false);
+  const cloudSeedAttemptedRef = useRef(false);
+  const membersRef = useRef<DepartmentMember[]>([]);
+  const attendanceRef = useRef<AttendanceRecord[]>([]);
+  const dutiesRef = useRef<DutyRecord[]>([]);
+  const siteConfigRef = useRef<SiteConfigOverride | null>(null);
+  const publicHubRef = useRef<PublicInfoHubData | null>(null);
+
+  useEffect(() => {
+    membersRef.current = members;
+  }, [members]);
+  useEffect(() => {
+    attendanceRef.current = attendance;
+  }, [attendance]);
+  useEffect(() => {
+    dutiesRef.current = duties;
+  }, [duties]);
+  useEffect(() => {
+    siteConfigRef.current = siteConfig;
+  }, [siteConfig]);
+  useEffect(() => {
+    publicHubRef.current = publicHub;
+  }, [publicHub]);
 
   // Rekap Real-Time Controls
   const [rekapScope, setRekapScope] = useState<'latest_csv' | 'all_history'>('latest_csv');
@@ -487,16 +542,22 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       if (!res.ok) {
         throw new Error(data.error || 'Gagal memuat data dashboard.');
       }
-      setMembers(data.members ?? []);
+      if (!hasCloudRosterRef.current) {
+        setMembers(data.members ?? []);
+        setAttendance(data.attendanceRecords ?? []);
+        setDuties(data.dutyRecords ?? []);
+      }
       setPatients(data.patients ?? []);
-      setAttendance(data.attendanceRecords ?? []);
-      setDuties(data.dutyRecords ?? []);
-      setSiteConfig(data.siteConfig ?? null);
-      setPublicHub(data.publicHub ?? null);
+      if (!hasCloudSiteConfigRef.current) {
+        setSiteConfig(data.siteConfig ?? null);
+      }
+      if (!hasCloudPublicHubRef.current) {
+        setPublicHub(data.publicHub ?? null);
+      }
       setRecruitmentApplications(data.recruitmentApplications ?? []);
-      setActivityLogs(data.activityLogs ?? []);
+      setActivityLogs((prev) => (prev.length > 0 ? prev : data.activityLogs ?? []));
       setSupervisorAccounts(data.supervisorAccounts ?? []);
-      setCsvBatches(data.csvBatches ?? []);
+      setCsvBatches((prev) => (prev.length > 0 ? prev : data.csvBatches ?? []));
       if (data.members?.[0]) {
         setAttMemberId((c) => c || data.members[0].id);
         setIzinMemberId((c) => c || data.members[0].id);
@@ -513,6 +574,217 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       loadOverview();
     }
   }, [activeSupervisor, authToken, loadOverview]);
+
+  // Listen to Firebase Auth & Admin Eligibility for Cross-Deployment Cloud Sync
+  useEffect(() => {
+    let active = true;
+    const unsub = subscribeFirebaseAuth(async (user) => {
+      if (!active) return;
+      setCloudUser(user);
+      const access = await checkCloudAdminAccess(user);
+      if (active) {
+        setCloudAdminAccess(access);
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  // Listen to Live Public Firestore Sync (keeps Dashboard & Upload SAMD synced between AI Studio & Vercel)
+  useEffect(() => {
+    let active = true;
+    const unsub = subscribePublicCloudSync({
+      onRosterSynced: ({ members: cloudMembers, attendanceRecords: cloudAtt, dutyRecords: cloudDuties, meta }) => {
+        if (!active || cloudMembers.length === 0) return;
+        hasCloudRosterRef.current = true;
+        setCloudMeta(meta);
+        setMembers(cloudMembers);
+        setAttendance(cloudAtt);
+        setDuties(cloudDuties);
+        onMembersSynced(cloudMembers);
+        if (meta.lastSummary) {
+          setLastCsvImportSummary({
+            fileName: meta.lastFileName || 'Data Cloud SAMD',
+            periodLabel: meta.lastPeriodLabel || csvPeriodLabel,
+            summary: meta.lastSummary,
+          });
+        }
+      },
+      onSiteConfigSynced: (cfg) => {
+        if (!active) return;
+        hasCloudSiteConfigRef.current = true;
+        setSiteConfig(cfg);
+        onSiteConfigSynced(cfg);
+      },
+      onPublicHubSynced: (hub) => {
+        if (!active) return;
+        hasCloudPublicHubRef.current = true;
+        setPublicHub(hub);
+        onPublicHubSynced?.(hub);
+      },
+      onError: (err) => {
+        console.warn('Cloud public sync warning:', err.message);
+      },
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [csvPeriodLabel, onMembersSynced, onPublicHubSynced, onSiteConfigSynced]);
+
+  // Listen to Admin CSV Batches & Activity Logs in Firestore
+  useEffect(() => {
+    if (!cloudUser || !cloudAdminAccess.isAdmin || !authToken || !activeSupervisor) return;
+    const unsub = subscribeAdminCloudSync(cloudUser, cloudAdminAccess.isBootstrapped, {
+      onBatchesSynced: (batches) => {
+        if (batches.length > 0 || hasCloudBatchesRef.current) {
+          hasCloudBatchesRef.current = true;
+          setCsvBatches(batches);
+        }
+      },
+      onLogsSynced: (logs) => {
+        if (logs.length > 0 || hasCloudLogsRef.current) {
+          hasCloudLogsRef.current = true;
+          setActivityLogs(logs);
+        }
+      },
+      onError: (err) => {
+        console.warn('Cloud admin sync warning:', err.message);
+      },
+    });
+    return () => unsub();
+  }, [activeSupervisor, authToken, cloudAdminAccess.isAdmin, cloudAdminAccess.isBootstrapped, cloudUser]);
+
+  // Auto-seed Firestore once if empty when Cloud Admin is connected
+  useEffect(() => {
+    if (
+      !cloudUser ||
+      !cloudAdminAccess.isAdmin ||
+      !authToken ||
+      !activeSupervisor ||
+      members.length === 0 ||
+      cloudSeedAttemptedRef.current
+    ) {
+      return;
+    }
+    cloudSeedAttemptedRef.current = true;
+    ensureCloudInitialSeed({
+      members,
+      attendanceRecords: attendance,
+      dutyRecords: duties,
+      siteConfig,
+      publicHub,
+      lastFileName: csvFileName,
+      lastPeriodLabel: csvPeriodLabel,
+      lastSummary: lastCsvImportSummary?.summary ?? null,
+      actorName: supervisorName,
+      latestBatch: csvBatches[0],
+    }).catch((err) => {
+      console.warn('Initial cloud seed skipped/failed:', err);
+    });
+  }, [
+    activeSupervisor,
+    attendance,
+    authToken,
+    cloudAdminAccess.isAdmin,
+    cloudUser,
+    csvBatches,
+    csvFileName,
+    csvPeriodLabel,
+    duties,
+    lastCsvImportSummary,
+    members,
+    publicHub,
+    siteConfig,
+    supervisorName,
+  ]);
+
+  const handleConnectCloudSync = async () => {
+    setCloudSyncBusy(true);
+    setDataError(null);
+    try {
+      const user = await signInCloudSyncWithGoogle();
+      setCloudUser(user);
+      const access = await checkCloudAdminAccess(user);
+      setCloudAdminAccess(access);
+      if (!access.isAdmin) {
+        triggerHaptic('alert');
+        setDataError(
+          `Akun Google ${user.email || ''} belum memiliki izin Admin Cloud Sync. Gunakan akun bisma4qmal7@gmail.com.`
+        );
+        return;
+      }
+      cloudSeedAttemptedRef.current = false;
+      triggerHaptic('sync');
+      setStatusMessage(
+        `Cloud Sync terhubung (${user.email}). Setiap upload CSV & perubahan data kini otomatis sinkron antara AI Studio & Vercel.`
+      );
+    } catch (err) {
+      triggerHaptic('alert');
+      setDataError(err instanceof Error ? err.message : 'Gagal menghubungkan Google Cloud Sync.');
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  };
+
+  const handleDisconnectCloudSync = async () => {
+    setCloudSyncBusy(true);
+    try {
+      await signOutCloudSync();
+      setCloudUser(null);
+      setCloudAdminAccess({ isAdmin: false, isBootstrapped: false });
+      triggerHaptic('tap');
+      setStatusMessage('Sesi Cloud Sync Google diputus.');
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Gagal memutuskan Cloud Sync.');
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  };
+
+  const handlePushActiveRosterToCloud = async () => {
+    if (!cloudUser || !cloudAdminAccess.isAdmin) {
+      await handleConnectCloudSync();
+      return;
+    }
+    setCloudSyncBusy(true);
+    setDataError(null);
+    try {
+      await publishRosterToFirestore({
+        members: membersRef.current,
+        attendanceRecords: attendanceRef.current,
+        dutyRecords: dutiesRef.current,
+        lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+        lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+        lastSummary: lastCsvImportSummary?.summary ?? null,
+        updatedBy: supervisorName,
+        activityLog: {
+          id: `log-sync-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          actor: supervisorName,
+          action: 'Push Cloud Sync Manual',
+          detail: `Menyinkronkan ${membersRef.current.length} anggota aktif ke Cloud (AI Studio ↔ Vercel).`,
+        },
+      });
+      if (siteConfigRef.current) {
+        await publishSiteConfigToFirestore(siteConfigRef.current, supervisorName);
+      }
+      if (publicHubRef.current) {
+        await publishPublicHubToFirestore(publicHubRef.current, supervisorName);
+      }
+      triggerHaptic('sync');
+      setStatusMessage(
+        `Seluruh data aktif (${membersRef.current.length} anggota) berhasil disinkronkan ke Cloud (AI Studio ↔ Vercel).`
+      );
+    } catch (err) {
+      triggerHaptic('alert');
+      setDataError(err instanceof Error ? err.message : 'Gagal menyinkronkan data ke Cloud.');
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  };
 
   // Comprehensive Real-Time Analytics (Powering Rekap Real-Time & Laporan Bulanan)
   const analytics = useMemo(() => {
@@ -898,13 +1170,28 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan catatan duty.');
       triggerHaptic('sync');
-      if (data.duty) setDuties((prev) => [data.duty, ...prev]);
-      if (data.attendance) setAttendance((prev) => [data.attendance, ...prev]);
+      const nextDuties = data.duty ? [data.duty, ...dutiesRef.current] : dutiesRef.current;
+      const nextAtt = data.attendance ? [data.attendance, ...attendanceRef.current] : attendanceRef.current;
+      const nextMembers = Array.isArray(data.members) ? data.members : membersRef.current;
+      if (data.duty) setDuties(nextDuties);
+      if (data.attendance) setAttendance(nextAtt);
       if (Array.isArray(data.members)) {
-        setMembers(data.members);
-        onMembersSynced(data.members);
+        setMembers(nextMembers);
+        onMembersSynced(nextMembers);
       }
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishRosterToFirestore({
+          members: nextMembers,
+          attendanceRecords: nextAtt,
+          dutyRecords: nextDuties,
+          lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+          lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+          lastSummary: lastCsvImportSummary?.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        }).catch((e) => console.warn('Cloud duty sync warning:', e));
+      }
       setDutyTask('');
       setDutyNotes('');
       setStatusMessage(
@@ -930,8 +1217,21 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menyelesaikan duty.');
       triggerHaptic('confirm');
-      setDuties((prev) => prev.map((d) => (d.id === id ? data.duty : d)));
+      const nextDuties = dutiesRef.current.map((d) => (d.id === id ? data.duty : d));
+      setDuties(nextDuties);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishRosterToFirestore({
+          members: membersRef.current,
+          attendanceRecords: attendanceRef.current,
+          dutyRecords: nextDuties,
+          lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+          lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+          lastSummary: lastCsvImportSummary?.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        }).catch((e) => console.warn('Cloud complete duty sync warning:', e));
+      }
       setStatusMessage(`Duty ${data.duty.memberName} ditandai Selesai.`);
     } catch (err) {
       triggerHaptic('alert');
@@ -967,8 +1267,21 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memperbarui catatan duty.');
       triggerHaptic('confirm');
-      setDuties((prev) => prev.map((d) => (d.id === editingDuty.id ? data.duty : d)));
+      const nextDuties = dutiesRef.current.map((d) => (d.id === editingDuty.id ? data.duty : d));
+      setDuties(nextDuties);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishRosterToFirestore({
+          members: membersRef.current,
+          attendanceRecords: attendanceRef.current,
+          dutyRecords: nextDuties,
+          lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+          lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+          lastSummary: lastCsvImportSummary?.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        }).catch((e) => console.warn('Cloud edit duty sync warning:', e));
+      }
       setEditingDuty(null);
       setStatusMessage(`Catatan duty ${data.duty.memberName} berhasil diperbarui.`);
     } catch (err) {
@@ -990,8 +1303,21 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menghapus catatan duty.');
       triggerHaptic('confirm');
-      setDuties((prev) => prev.filter((d) => d.id !== duty.id));
+      const nextDuties = dutiesRef.current.filter((d) => d.id !== duty.id);
+      setDuties(nextDuties);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishRosterToFirestore({
+          members: membersRef.current,
+          attendanceRecords: attendanceRef.current,
+          dutyRecords: nextDuties,
+          lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+          lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+          lastSummary: lastCsvImportSummary?.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        }).catch((e) => console.warn('Cloud delete duty sync warning:', e));
+      }
       setConfirmDeleteDutyId(null);
       if (editingDuty?.id === duty.id) setEditingDuty(null);
       setStatusMessage(`Catatan duty ${duty.memberName} berhasil dihapus.`);
@@ -1069,8 +1395,21 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal mencatat absensi.');
       triggerHaptic('sync');
-      setAttendance((prev) => [data.attendance, ...prev]);
+      const nextAtt = [data.attendance, ...attendanceRef.current];
+      setAttendance(nextAtt);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishRosterToFirestore({
+          members: membersRef.current,
+          attendanceRecords: nextAtt,
+          dutyRecords: dutiesRef.current,
+          lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+          lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+          lastSummary: lastCsvImportSummary?.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        }).catch((e) => console.warn('Cloud attendance sync warning:', e));
+      }
       setAttNotes('');
       setStatusMessage('Laporan absensi berhasil dicatat.');
     } catch (err) {
@@ -1101,8 +1440,21 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal mencatat pengajuan izin.');
       triggerHaptic('sync');
-      setAttendance((prev) => [data.attendance, ...prev]);
+      const nextAtt = [data.attendance, ...attendanceRef.current];
+      setAttendance(nextAtt);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishRosterToFirestore({
+          members: membersRef.current,
+          attendanceRecords: nextAtt,
+          dutyRecords: dutiesRef.current,
+          lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+          lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+          lastSummary: lastCsvImportSummary?.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        }).catch((e) => console.warn('Cloud izin sync warning:', e));
+      }
       setIzinNotes('');
       setStatusMessage(`Pengajuan ${izinType} untuk ${data.attendance.memberName} tercatat.`);
     } catch (err) {
@@ -1128,8 +1480,23 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memperbarui pengajuan izin.');
       triggerHaptic('confirm');
-      setAttendance((prev) => prev.map((a) => (a.id === editingIzin.id ? data.attendance : a)));
+      const nextAtt = attendanceRef.current.map((a) =>
+        a.id === editingIzin.id ? data.attendance : a
+      );
+      setAttendance(nextAtt);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishRosterToFirestore({
+          members: membersRef.current,
+          attendanceRecords: nextAtt,
+          dutyRecords: dutiesRef.current,
+          lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+          lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+          lastSummary: lastCsvImportSummary?.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        }).catch((e) => console.warn('Cloud edit izin sync warning:', e));
+      }
       setEditingIzin(null);
       setStatusMessage(`Status pengajuan ${data.attendance.memberName} diperbarui menjadi ${data.attendance.status}.`);
     } catch (err) {
@@ -1151,8 +1518,21 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menghapus catatan izin.');
       triggerHaptic('confirm');
-      setAttendance((prev) => prev.filter((a) => a.id !== record.id));
+      const nextAtt = attendanceRef.current.filter((a) => a.id !== record.id);
+      setAttendance(nextAtt);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishRosterToFirestore({
+          members: membersRef.current,
+          attendanceRecords: nextAtt,
+          dutyRecords: dutiesRef.current,
+          lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+          lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+          lastSummary: lastCsvImportSummary?.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        }).catch((e) => console.warn('Cloud delete izin sync warning:', e));
+      }
       setConfirmDeleteIzinId(null);
       if (editingIzin?.id === record.id) setEditingIzin(null);
       setStatusMessage(`Catatan ${record.status} milik ${record.memberName} berhasil dihapus.`);
@@ -1172,8 +1552,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         method: 'DELETE',
       });
       const data = await parseJsonSafe(res);
-      if (!res.ok) throw new Error(data.error || 'Gagal menghapus log.');
+      if (!res.ok && res.status !== 404) throw new Error(data.error || 'Gagal menghapus log.');
       triggerHaptic('confirm');
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        await deleteActivityLogInFirestore(logId).catch(() => {});
+      }
       if (Array.isArray(data.activityLogs)) {
         setActivityLogs(data.activityLogs);
       } else {
@@ -1197,6 +1580,9 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal membersihkan log.');
       triggerHaptic('confirm');
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        await clearActivityLogsInFirestore(cloudAdminAccess.isBootstrapped).catch(() => {});
+      }
       setActivityLogs(Array.isArray(data.activityLogs) ? data.activityLogs : []);
       setConfirmClearLogs(false);
       setStatusMessage('Log aktivitas berhasil dibersihkan.');
@@ -1269,10 +1655,22 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menambahkan anggota.');
       triggerHaptic('sync');
-      const nextMembers = Array.isArray(data.members) ? data.members : [data.member, ...members];
+      const nextMembers = Array.isArray(data.members) ? data.members : [data.member, ...membersRef.current];
       setMembers(nextMembers);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       onMembersSynced(nextMembers);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishRosterToFirestore({
+          members: nextMembers,
+          attendanceRecords: attendanceRef.current,
+          dutyRecords: dutiesRef.current,
+          lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+          lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+          lastSummary: lastCsvImportSummary?.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        }).catch((e) => console.warn('Cloud add member sync warning:', e));
+      }
       setNewMemberName('');
       setNewMemberGajiAwal('');
       setStatusMessage(`Anggota ${data.member.name} (${data.member.badgeId}) ditambahkan ke Struktur Anggota.`);
@@ -1298,10 +1696,22 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       triggerHaptic('confirm');
       const nextList = Array.isArray(data.members)
         ? data.members
-        : members.map((m) => (m.id === memberId ? data.member : m));
+        : membersRef.current.map((m) => (m.id === memberId ? data.member : m));
       setMembers(nextList);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       onMembersSynced(nextList);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishRosterToFirestore({
+          members: nextList,
+          attendanceRecords: attendanceRef.current,
+          dutyRecords: dutiesRef.current,
+          lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+          lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+          lastSummary: lastCsvImportSummary?.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        }).catch((e) => console.warn('Cloud status member sync warning:', e));
+      }
       setStatusMessage(`Status ${data.member.name} diubah menjadi ${nextStatus}.`);
     } catch (err) {
       triggerHaptic('alert');
@@ -1342,10 +1752,22 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       triggerHaptic('confirm');
       const nextList = Array.isArray(data.members)
         ? data.members
-        : members.map((m) => (m.id === editingMember.id ? data.member : m));
+        : membersRef.current.map((m) => (m.id === editingMember.id ? data.member : m));
       setMembers(nextList);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       onMembersSynced(nextList);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishRosterToFirestore({
+          members: nextList,
+          attendanceRecords: attendanceRef.current,
+          dutyRecords: dutiesRef.current,
+          lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+          lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+          lastSummary: lastCsvImportSummary?.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        }).catch((e) => console.warn('Cloud edit member sync warning:', e));
+      }
       setEditingMember(null);
       setStatusMessage(`Data anggota ${data.member.name} berhasil diperbarui.`);
     } catch (err) {
@@ -1369,10 +1791,22 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       triggerHaptic('confirm');
       const nextList = Array.isArray(data.members)
         ? data.members
-        : members.filter((m) => m.id !== member.id);
+        : membersRef.current.filter((m) => m.id !== member.id);
       setMembers(nextList);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       onMembersSynced(nextList);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishRosterToFirestore({
+          members: nextList,
+          attendanceRecords: attendanceRef.current,
+          dutyRecords: dutiesRef.current,
+          lastFileName: lastCsvImportSummary?.fileName || csvFileName,
+          lastPeriodLabel: lastCsvImportSummary?.periodLabel || csvPeriodLabel,
+          lastSummary: lastCsvImportSummary?.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        }).catch((e) => console.warn('Cloud delete member sync warning:', e));
+      }
       setConfirmDeleteMemberId(null);
       if (editingMember?.id === member.id) setEditingMember(null);
       setStatusMessage(`Anggota ${member.name} (${member.badgeId}) dihapus dari Struktur Anggota.`);
@@ -1396,6 +1830,9 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       setCsvUploading(true);
       setDataError(null);
       setStatusMessage(null);
+      const prevMembersSnap = membersRef.current;
+      const prevAttSnap = attendanceRef.current;
+      const prevDutiesSnap = dutiesRef.current;
       try {
         if (target === 'patients') {
           const res = await supervisorFetch('/api/supervisor/patients/import-csv', {
@@ -1431,12 +1868,19 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || 'Gagal mengimpor CSV anggota.');
           triggerHaptic('sync');
-          setMembers(data.members);
-          if (Array.isArray(data.attendanceRecords)) setAttendance(data.attendanceRecords);
-          if (Array.isArray(data.dutyRecords)) setDuties(data.dutyRecords);
+          const nextMembers: DepartmentMember[] = data.members ?? [];
+          const nextAtt: AttendanceRecord[] = Array.isArray(data.attendanceRecords)
+            ? data.attendanceRecords
+            : prevAttSnap;
+          const nextDuties: DutyRecord[] = Array.isArray(data.dutyRecords)
+            ? data.dutyRecords
+            : prevDutiesSnap;
+          setMembers(nextMembers);
+          setAttendance(nextAtt);
+          setDuties(nextDuties);
           if (Array.isArray(data.csvBatches)) setCsvBatches(data.csvBatches);
           if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
-          onMembersSynced(data.members);
+          onMembersSynced(nextMembers);
           if (data.summary) {
             setLastCsvImportSummary({
               fileName: fileNameLabel,
@@ -1444,8 +1888,46 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
               summary: data.summary,
             });
           }
+
+          let cloudSyncedOk = false;
+          if (cloudUser && cloudAdminAccess.isAdmin) {
+            const batchMeta: CsvBatchRecord = data.csvBatches?.[0] ?? {
+              id: `batch-${Date.now()}`,
+              fileName: fileNameLabel,
+              periodLabel,
+              sheetStartDate: sheetStart,
+              rowCount: nextAtt.length || data.summary?.totalRows || nextMembers.length,
+              uploadedBy: supervisorName,
+              uploadedAt: new Date().toISOString(),
+              mode: csvImportMode,
+            };
+            await publishRosterToFirestore({
+              members: nextMembers,
+              attendanceRecords: nextAtt,
+              dutyRecords: nextDuties,
+              lastFileName: fileNameLabel,
+              lastPeriodLabel: periodLabel,
+              lastSummary: data.summary ?? null,
+              updatedBy: supervisorName,
+              csvBatchMeta: batchMeta,
+              prevSnapshot: {
+                members: prevMembersSnap,
+                attendanceRecords: prevAttSnap,
+                dutyRecords: prevDutiesSnap,
+              },
+              activityLog: data.activityLogs?.[0] ?? {
+                id: `log-csv-${Date.now()}`,
+                timestamp: new Date().toISOString(),
+                actor: supervisorName,
+                action: 'Upload CSV Anggota',
+                detail: `Impor ${data.summary?.totalRows ?? nextMembers.length} anggota (${fileNameLabel} · ${periodLabel}).`,
+              },
+            });
+            cloudSyncedOk = true;
+          }
+
           setStatusMessage(
-            `Berhasil menyinkronkan ${data.summary?.totalRows ?? data.members.length} anggota (${fileNameLabel}) · Layak Gaji (≥3 Duty): ${data.summary?.eligibleSalaryCount ?? 0} (${formatRupiah(data.summary?.eligibleSalaryTotal ?? 0)}).`
+            `Berhasil menyinkronkan ${data.summary?.totalRows ?? nextMembers.length} anggota (${fileNameLabel}) · Layak Gaji (≥3 Duty): ${data.summary?.eligibleSalaryCount ?? 0} (${formatRupiah(data.summary?.eligibleSalaryTotal ?? 0)})${cloudSyncedOk ? ' · Tersinkron ke Cloud (AI Studio ↔ Vercel).' : ' · Hubungkan Cloud Sync agar otomatis ikut ke Vercel.'}`
           );
         }
         setCsvMemberPreview(null);
@@ -1457,7 +1939,15 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         setCsvUploading(false);
       }
     },
-    [csvImportMode, onMembersSynced, onPatientsSynced, supervisorFetch]
+    [
+      cloudAdminAccess.isAdmin,
+      cloudUser,
+      csvImportMode,
+      onMembersSynced,
+      onPatientsSynced,
+      supervisorFetch,
+      supervisorName,
+    ]
   );
 
   const processCsvTextInput = async (text: string, incomingName?: string) => {
@@ -1513,19 +2003,40 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     setCsvUploading(true);
     setDataError(null);
     try {
+      let cloudRestored: {
+        members: DepartmentMember[];
+        attendanceRecords: AttendanceRecord[];
+        dutyRecords: DutyRecord[];
+      } | null = null;
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        cloudRestored = await rollbackBatchInFirestore(batchId, supervisorName);
+      }
+
       const res = await supervisorFetch(`/api/supervisor/csv-batches/${batchId}/rollback`, {
         method: 'POST',
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal melakukan rollback CSV.');
+      if (!res.ok && !(cloudRestored && res.status === 404)) {
+        throw new Error(data.error || 'Gagal melakukan rollback CSV.');
+      }
+
       triggerHaptic('sync');
-      setMembers(data.members ?? []);
-      setAttendance(data.attendanceRecords ?? []);
-      setDuties(data.dutyRecords ?? []);
-      setCsvBatches(data.csvBatches ?? []);
+      const nextMembers = cloudRestored?.members ?? data.members ?? [];
+      const nextAtt = cloudRestored?.attendanceRecords ?? data.attendanceRecords ?? [];
+      const nextDuties = cloudRestored?.dutyRecords ?? data.dutyRecords ?? [];
+      setMembers(nextMembers);
+      setAttendance(nextAtt);
+      setDuties(nextDuties);
+      if (Array.isArray(data.csvBatches)) {
+        setCsvBatches(data.csvBatches);
+      } else {
+        setCsvBatches((prev) => prev.filter((b) => b.id !== batchId));
+      }
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
-      onMembersSynced(data.members ?? []);
-      setStatusMessage('Rollback batch CSV berhasil. Data periode sebelumnya telah dipulihkan.');
+      onMembersSynced(nextMembers);
+      setStatusMessage(
+        `Rollback batch CSV berhasil. Data periode sebelumnya telah dipulihkan${cloudRestored ? ' & tersinkron ke Cloud (AI Studio ↔ Vercel)' : ''}.`
+      );
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal rollback batch CSV.');
@@ -1545,11 +2056,18 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal memuat contoh CSV SAMD.');
       triggerHaptic('sync');
-      setMembers(data.members);
-      if (Array.isArray(data.attendanceRecords)) setAttendance(data.attendanceRecords);
-      if (Array.isArray(data.dutyRecords)) setDuties(data.dutyRecords);
+      const nextMembers: DepartmentMember[] = data.members ?? [];
+      const nextAtt: AttendanceRecord[] = Array.isArray(data.attendanceRecords)
+        ? data.attendanceRecords
+        : attendanceRef.current;
+      const nextDuties: DutyRecord[] = Array.isArray(data.dutyRecords)
+        ? data.dutyRecords
+        : dutiesRef.current;
+      setMembers(nextMembers);
+      setAttendance(nextAtt);
+      setDuties(nextDuties);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
-      onMembersSynced(data.members);
+      onMembersSynced(nextMembers);
       if (data.summary) {
         setLastCsvImportSummary({
           fileName: 'Data Contoh SAMD (29 Nov - 05 Des)',
@@ -1557,8 +2075,22 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
           summary: data.summary,
         });
       }
+      let cloudOk = false;
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        await publishRosterToFirestore({
+          members: nextMembers,
+          attendanceRecords: nextAtt,
+          dutyRecords: nextDuties,
+          lastFileName: 'Data Contoh SAMD (29 Nov - 05 Des)',
+          lastPeriodLabel: csvPeriodLabel,
+          lastSummary: data.summary ?? null,
+          updatedBy: supervisorName,
+          activityLog: data.activityLogs?.[0],
+        });
+        cloudOk = true;
+      }
       setStatusMessage(
-        `Struktur Anggota (${data.members.length} personel) dipulihkan dari CSV SAMD · Layak Gaji (≥3 Duty): ${data.summary?.eligibleSalaryCount ?? 0} (${formatRupiah(data.summary?.eligibleSalaryTotal ?? 0)}).`
+        `Struktur Anggota (${nextMembers.length} personel) dipulihkan dari CSV SAMD · Layak Gaji (≥3 Duty): ${data.summary?.eligibleSalaryCount ?? 0} (${formatRupiah(data.summary?.eligibleSalaryTotal ?? 0)})${cloudOk ? ' · Tersinkron ke Cloud.' : '.'}`
       );
     } catch (err) {
       triggerHaptic('alert');
@@ -1728,6 +2260,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       setSiteConfig(data.siteConfig);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       onSiteConfigSynced(data.siteConfig);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishSiteConfigToFirestore(data.siteConfig, supervisorName).catch((err) =>
+          console.warn('Cloud siteConfig sync warning:', err)
+        );
+      }
       setStatusMessage(
         'Informasi website utama berhasil diperbarui dan disinkronkan secara real-time!'
       );
@@ -1748,6 +2285,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       setSiteConfig(data.siteConfig);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       onSiteConfigSynced(data.siteConfig);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishSiteConfigToFirestore(data.siteConfig, supervisorName).catch((err) =>
+          console.warn('Cloud siteConfig reset sync warning:', err)
+        );
+      }
       setStatusMessage('Informasi website utama dikembalikan ke pengaturan standar.');
     } catch (err) {
       triggerHaptic('alert');
@@ -1776,6 +2318,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       setPublicHub(data.publicHub);
       onPublicHubSynced?.(data.publicHub);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
+      if (cloudUser && cloudAdminAccess.isAdmin) {
+        publishPublicHubToFirestore(data.publicHub, supervisorName).catch((err) =>
+          console.warn('Cloud publicHub sync warning:', err)
+        );
+      }
       setConfirmDeleteHubKey(null);
       setStatusMessage(successNotice);
       return true;
@@ -2320,6 +2867,29 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {cloudUser && cloudAdminAccess.isAdmin ? (
+            <HapticButton
+              haptic="sync"
+              disabled={cloudSyncBusy}
+              onClick={handlePushActiveRosterToCloud}
+              title={`Cloud Sync aktif (${cloudUser.email}) — klik untuk push ulang data ke Vercel`}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold whitespace-nowrap shrink-0"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span>{cloudSyncBusy ? 'Menyinkronkan...' : 'Cloud Sync Aktif'}</span>
+            </HapticButton>
+          ) : (
+            <HapticButton
+              haptic="confirm"
+              disabled={cloudSyncBusy}
+              onClick={handleConnectCloudSync}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 text-xs font-semibold whitespace-nowrap shrink-0"
+            >
+              <CloudOff className="w-3.5 h-3.5" />
+              <span>{cloudSyncBusy ? 'Menghubungkan...' : 'Hubungkan Cloud Sync'}</span>
+            </HapticButton>
+          )}
+
           <HapticButton
             haptic="confirm"
             onClick={() => setActiveTab('upload_csv')}
@@ -4044,6 +4614,71 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Muat Data Contoh</span>
                 </HapticButton>
+              </div>
+            </div>
+
+            {/* Cloud Sync AI Studio <-> Vercel Banner */}
+            <div
+              className={`rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                cloudUser && cloudAdminAccess.isAdmin
+                  ? 'border-emerald-200 bg-emerald-50/50'
+                  : 'border-amber-200 bg-amber-50/60'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 text-xs">
+                {cloudUser && cloudAdminAccess.isAdmin ? (
+                  <Cloud className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                ) : (
+                  <CloudOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                )}
+                <div>
+                  <div className="font-semibold text-slate-900">
+                    {cloudUser && cloudAdminAccess.isAdmin
+                      ? `Cloud Sync Lintas Deployment Aktif (${cloudUser.email})`
+                      : 'Aktifkan Cloud Sync Lintas Deployment (AI Studio ↔ Vercel)'}
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    {cloudUser && cloudAdminAccess.isAdmin
+                      ? `Setiap upload CSV, rollback, & edit anggota otomatis tersimpan di Firestore${cloudMeta ? ` (Versi #${cloudMeta.syncVersion} · ${cloudMeta.totalMembers} anggota)` : ''} dan ikut tampil di Vercel secara real-time.`
+                      : 'Masuk dengan akun Google Admin agar setiap upload CSV & rollback di AI Studio otomatis tersinkron ke Vercel dan sebaliknya.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {cloudUser && cloudAdminAccess.isAdmin ? (
+                  <>
+                    <HapticButton
+                      type="button"
+                      haptic="sync"
+                      disabled={cloudSyncBusy}
+                      onClick={handlePushActiveRosterToCloud}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncBusy ? 'animate-spin' : ''}`} />
+                      <span>Push Data Aktif ke Cloud</span>
+                    </HapticButton>
+                    <HapticButton
+                      type="button"
+                      haptic="tap"
+                      disabled={cloudSyncBusy}
+                      onClick={handleDisconnectCloudSync}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium"
+                    >
+                      <span>Putus</span>
+                    </HapticButton>
+                  </>
+                ) : (
+                  <HapticButton
+                    type="button"
+                    haptic="confirm"
+                    disabled={cloudSyncBusy}
+                    onClick={handleConnectCloudSync}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0B1F3A] hover:bg-[#13325c] text-white text-xs font-semibold"
+                  >
+                    <Cloud className="w-3.5 h-3.5" />
+                    <span>{cloudSyncBusy ? 'Menghubungkan...' : 'Hubungkan Google Cloud Sync'}</span>
+                  </HapticButton>
+                )}
               </div>
             </div>
 
