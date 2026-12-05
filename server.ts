@@ -28,7 +28,12 @@ import type {
   SyncEvent,
   UrgencyLevel,
 } from './src/types/medical.js';
-import { parseDepartmentCsv, parsePatientsCsv } from './src/utils/samdCsvParser.js';
+import {
+  calculateSalaryTaxBreakdown,
+  parseDepartmentCsv,
+  parsePatientsCsv,
+  resolveMemberSalaryBreakdown,
+} from './src/utils/samdCsvParser.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -611,21 +616,23 @@ if (
   saveJsonFile(DUTY_FILE, dutyRecords);
 }
 
-// Reconcile persisted CSV members whose dutyCount was saved using legacy `csvDutyCount || memberHadirDays`
+// Reconcile persisted CSV members whose dutyCount or 15% salary tax breakdown needs syncing
 let reconciledMemberCounts = false;
 members = members.map((m) => {
-  if (!m.dailyAttendance) return m;
-  const vals = Object.values(m.dailyAttendance);
+  const breakdown = resolveMemberSalaryBreakdown(m);
+  const vals = m.dailyAttendance ? Object.values(m.dailyAttendance) : [];
   const hadirFromDaily = vals.filter((v) => v === '✅').length;
   const izinFromDaily = vals.filter((v) => v === '📝').length;
   const absenFromDaily = vals.filter((v) => v === '❌').length;
-  const nextDuty = Math.max(m.dutyCount ?? 0, hadirFromDaily);
-  const nextCuti = Math.max(m.cutiCount ?? 0, izinFromDaily);
-  const nextAbsen = Math.max(m.absenCount ?? 0, absenFromDaily);
+  const nextDuty = m.dailyAttendance ? Math.max(m.dutyCount ?? 0, hadirFromDaily) : (m.dutyCount ?? 0);
+  const nextCuti = m.dailyAttendance ? Math.max(m.cutiCount ?? 0, izinFromDaily) : (m.cutiCount ?? 0);
+  const nextAbsen = m.dailyAttendance ? Math.max(m.absenCount ?? 0, absenFromDaily) : (m.absenCount ?? 0);
   if (
     nextDuty !== (m.dutyCount ?? 0) ||
     nextCuti !== (m.cutiCount ?? 0) ||
-    nextAbsen !== (m.absenCount ?? 0)
+    nextAbsen !== (m.absenCount ?? 0) ||
+    m.taxAmountNum !== breakdown.taxAmount ||
+    m.netSalaryNum !== breakdown.netSalary
   ) {
     reconciledMemberCounts = true;
     return {
@@ -633,6 +640,9 @@ members = members.map((m) => {
       dutyCount: nextDuty,
       cutiCount: nextCuti,
       absenCount: nextAbsen,
+      totalSalaryNum: breakdown.grossSalary,
+      taxAmountNum: breakdown.taxAmount,
+      netSalaryNum: breakdown.netSalary,
     };
   }
   return m;
@@ -689,9 +699,9 @@ const DEFAULT_PUBLIC_HUB: PublicInfoHubData = {
       author: 'Komando Pimpinan Rumah Sakit',
       imageUrl: '/src/assets/images/news_hospital_reception_care_1796116418723.jpg',
       summary:
-        'Pemberlakuan resmi daftar harga umum, biaya operasi berat & lokal, biaya revive/treatment, batas pembelian paket per hari, serta potongan BPJS 25%.',
+        'Pemberlakuan daftar harga umum, operasi & treatment, potongan BPJS 25%, sistem KTA khusus 8 instansi (di atas pangkat Import & non-All TNF), serta gaji 3 minggu sekali dengan pajak 15% (≥ Rp4 juta).',
       content:
-        'Berlaku efektif per tanggal 27 November 2026: seluruh pasien dan anggota faction wajib mematuhi ketentuan tarif resmi Futuristic Medical Department, termasuk kewajiban menunjukkan KTP untuk pembelian obat/perban, status On-Duty beserta KTP/KTA bagi anggota faction, serta potongan 25% biaya Operasi & Treatment bagi pemegang BPJS aktif.',
+        'Berlaku resmi untuk seluruh layanan Futuristic Medical Department: (1) Sistem KTA hanya berlaku bagi LSPD, LVPD, SFPD, Pemerintah, Bengkel, Pedagang, BIN, dan CNN yang berpangkat di atas Import (wajib On-Duty & menunjukkan KTP/KTA). (2) KTA TIDAK BERLAKU bagi All TNF — apabila personel All TNF ingin mendapatkan diskon layanan, petugas wajib mengarahkan untuk membuat BPJS aktif (Rp 2.500.000) agar memperoleh potongan 25% Operasi & Treatment. (3) Gaji personel SAMD dicairkan setiap 3 minggu sekali dan gaji Rp 4.000.000 ke atas dikenakan pajak 15%.',
     },
   ],
   serviceFees: [
@@ -703,7 +713,7 @@ const DEFAULT_PUBLIC_HUB: PublicInfoHubData = {
       duration: 'Pembelian Langsung',
       feeLabel: 'Rp 300.000',
       coverageNote:
-        'Warga Sipil Max 2 Paket/hari · Faction (Polisi/TNF/BIN) Max 5 · Faction Lain Max 4. Wajib KTP.',
+        'Warga Sipil Max 2 Paket/hari · Faction (Polisi/BIN/TNF) Max 5 · Faction Lain (Pemerintah/Bengkel/Pedagang/CNN) Max 4. KTA khusus 8 instansi > Import.',
     },
     {
       id: 'fee-02',
@@ -730,7 +740,8 @@ const DEFAULT_PUBLIC_HUB: PublicInfoHubData = {
       category: 'Daftar Harga Umum',
       duration: 'Aktivasi Langsung',
       feeLabel: 'Rp 2.500.000',
-      coverageNote: 'Memberikan potongan harga 25% untuk Operasi dan Treatment.',
+      coverageNote:
+        'Memberikan potongan harga 25% Operasi & Treatment. Wajib diarahkan bagi All TNF & pangkat Import ke bawah untuk diskon (KTA tidak berlaku).',
     },
     {
       id: 'fee-05',
@@ -766,7 +777,8 @@ const DEFAULT_PUBLIC_HUB: PublicInfoHubData = {
       category: 'Biaya Operasi',
       duration: 'Kepala, Jantung, Hati, Perut, DLL',
       feeLabel: 'Rp 700.000',
-      coverageNote: 'Pemegang BPJS mendapat potongan 25% (menjadi Rp 525.000).',
+      coverageNote:
+        'Pemegang BPJS mendapat potongan 25% (menjadi Rp 525.000). All TNF diarahkan daftar BPJS karena KTA tidak berlaku.',
     },
     {
       id: 'fee-09',
@@ -775,7 +787,8 @@ const DEFAULT_PUBLIC_HUB: PublicInfoHubData = {
       category: 'Biaya Operasi',
       duration: 'Luka Tembak, Tusuk, Bakar, Patah Tulang, DLL',
       feeLabel: 'Rp 500.000',
-      coverageNote: 'Pemegang BPJS mendapat potongan 25% (menjadi Rp 375.000).',
+      coverageNote:
+        'Pemegang BPJS mendapat potongan 25% (menjadi Rp 375.000). All TNF diarahkan daftar BPJS karena KTA tidak berlaku.',
     },
     {
       id: 'fee-10',
@@ -793,7 +806,8 @@ const DEFAULT_PUBLIC_HUB: PublicInfoHubData = {
       category: 'Biaya Revive/Treatment',
       duration: '15 menit',
       feeLabel: 'Rp 125.000',
-      coverageNote: 'Pemegang BPJS mendapat potongan 25% (menjadi Rp 93.750).',
+      coverageNote:
+        'Pemegang BPJS mendapat potongan 25% (menjadi Rp 93.750). All TNF diarahkan daftar BPJS karena KTA tidak berlaku.',
     },
   ],
   emergencyContacts: [
@@ -851,17 +865,31 @@ const DEFAULT_PUBLIC_HUB: PublicInfoHubData = {
     },
     {
       id: 'reg-03',
-      code: 'Regulasi 27 Nov 2026 — Poin 03',
-      title: 'Syarat & Ketentuan Khusus Anggota Faction',
+      code: 'Regulasi KTA Resmi — Poin 03',
+      title: 'Sistem KTA Hanya Berlaku Bagi 8 Instansi (Pangkat Di Atas Import)',
       description:
-        '(!) Untuk memperoleh kuota pembelian maupun layanan khusus Faction, anggota wajib sedang On-Duty (mengenakan baju dinas resmi) dan wajib menunjukkan KTP atau KTA.',
+        '(!) Sistem KTA resmi hanya berlaku bagi anggota LSPD, LVPD, SFPD, Pemerintah, Bengkel, Pedagang, BIN, dan CNN yang berpangkat di atas Import, berstatus On-Duty (seragam dinas resmi), serta menunjukkan KTP atau KTA yang sah.',
     },
     {
       id: 'reg-04',
-      code: 'Regulasi 27 Nov 2026 — Poin 04',
+      code: 'Pengecualian All TNF — Poin 04',
+      title: 'KTA Tidak Berlaku Bagi All TNF (Arahkan Buat BPJS untuk Diskon)',
+      description:
+        '(!) KTA TIDAK BERLAKU bagi All TNF. Jika anggota All TNF (atau personel berpangkat Import ke bawah) ingin mendapatkan diskon biaya medis, petugas wajib mengarahkan mereka membuat/mengaktifkan BPJS terlebih dahulu.',
+    },
+    {
+      id: 'reg-05',
+      code: 'Diskon BPJS 25% — Poin 05',
       title: 'Ketentuan Potongan Harga BPJS 25%',
       description:
-        'Catatan Penting: Jika pasien sudah memiliki BPJS aktif, biaya Operasi (Berat Rp 700.000 / Lokal Rp 500.000) dan biaya Treatment (Rp 125.000) otomatis mendapatkan potongan harga sebesar 25%.',
+        'Jika pasien memiliki BPJS aktif (Daftar Baru Rp 2.500.000 / Perpanjang Rp 400.000), biaya Operasi Berat (Rp 700.000 → Rp 525.000), Operasi Lokal (Rp 500.000 → Rp 375.000), dan Treatment (Rp 125.000 → Rp 93.750) otomatis dipotong 25%.',
+    },
+    {
+      id: 'reg-06',
+      code: 'Kebijakan Gaji SAMD — Poin 06',
+      title: 'Siklus Pencairan Gaji 3 Minggu Sekali & Pajak Penghasilan 15%',
+      description:
+        'Pencairan gaji anggota SAMD dilaksanakan setiap 3 minggu sekali bagi personel yang memenuhi syarat Req Gaji dan minimal 3 kali duty. Gaji sebesar Rp 4.000.000 ke atas dikenakan potongan pajak 15%.',
     },
   ],
   recruitment: {
@@ -1611,17 +1639,48 @@ export async function createApp(): Promise<express.Express> {
   app.patch('/api/supervisor/recruitment-applications/:id', (req: Request, res: Response) => {
     const actor = resolveSupervisorActor(req);
     const idx = recruitmentApplications.findIndex((a) => a.id === req.params.id);
-    if (idx === -1) {
-      res.status(404).json({ error: 'Berkas lamaran tidak ditemukan.' });
-      return;
-    }
-    const existing = recruitmentApplications[idx];
     const validStatuses: RecruitmentApplication['status'][] = [
       'Baru',
       'Wawancara',
       'Diterima',
       'Ditolak',
     ];
+    if (idx === -1) {
+      if (IS_VERCEL) {
+        const body = req.body ?? {};
+        const nextStatus = validStatuses.includes(body.status)
+          ? (body.status as RecruitmentApplication['status'])
+          : 'Baru';
+        const rehydrated: RecruitmentApplication = {
+          id: String(req.params.id),
+          fullName: String(body.fullName || 'Pelamar').slice(0, 80),
+          username: String(body.username || 'pelamar').slice(0, 50),
+          contact: String(body.contact || '-').slice(0, 60),
+          age: Math.max(17, Math.min(70, Number(body.age) || 23)),
+          positionId: String(body.positionId || 'pos-01'),
+          positionTitle: String(body.positionTitle || 'Paramedis').slice(0, 80),
+          division: String(body.division || 'EMS Tactical Response').slice(0, 60),
+          experience: String(body.experience || '').slice(0, 200),
+          motivation: String(body.motivation || '').slice(0, 320),
+          status: nextStatus,
+          submittedAt: String(body.submittedAt || new Date().toISOString()),
+        };
+        recordActivityLog(
+          actor,
+          'Seleksi Rekrutmen',
+          `${rehydrated.fullName} (${rehydrated.positionTitle}) → ${nextStatus}`
+        );
+        res.json({
+          application: rehydrated,
+          notInMemory: true,
+          activityLogs,
+        });
+        return;
+      }
+      res.status(404).json({ error: 'Berkas lamaran tidak ditemukan.' });
+      return;
+    }
+    const existing = recruitmentApplications[idx];
     const nextStatus = validStatuses.includes(req.body?.status)
       ? (req.body.status as RecruitmentApplication['status'])
       : existing.status;
@@ -1906,11 +1965,31 @@ export async function createApp(): Promise<express.Express> {
   app.patch('/api/supervisor/attendance/:id', (req: Request, res: Response) => {
     const actor = resolveSupervisorActor(req);
     const idx = attendanceRecords.findIndex((a) => a.id === req.params.id);
+    const validStatuses: AttendanceStatus[] = ['HADIR', 'TERLAMBAT', 'IZIN', 'CUTI', 'ABSEN'];
     if (idx === -1) {
+      if (IS_VERCEL) {
+        const body = req.body ?? {};
+        const nextStatus: AttendanceStatus = validStatuses.includes(body.status) ? body.status : 'IZIN';
+        const rehydrated: AttendanceRecord = {
+          id: String(req.params.id),
+          date: String(body.date || new Date().toISOString().slice(0, 10)).slice(0, 10),
+          memberId: String(body.memberId || ''),
+          badgeId: String(body.badgeId || 'SAMD').slice(0, 24),
+          memberName: String(body.memberName || 'Anggota').slice(0, 100),
+          rank: String(body.rank || 'Paramedis').slice(0, 80),
+          shift: String(body.shift || `Pengajuan ${nextStatus}`).slice(0, 40),
+          checkIn: String(body.checkIn || '—').slice(0, 10),
+          checkOut: String(body.checkOut || '—').slice(0, 10),
+          status: nextStatus,
+          notes: typeof body.notes === 'string' ? body.notes.slice(0, 200) : '',
+        };
+        recordActivityLog(actor, 'Ubah Status Absensi', `${rehydrated.memberName} → ${rehydrated.status}`);
+        res.json({ attendance: rehydrated, notInMemory: true, activityLogs });
+        return;
+      }
       res.status(404).json({ error: 'Attendance record not found.' });
       return;
     }
-    const validStatuses: AttendanceStatus[] = ['HADIR', 'TERLAMBAT', 'IZIN', 'CUTI', 'ABSEN'];
     const existing = attendanceRecords[idx];
     const nextStatus: AttendanceStatus = validStatuses.includes(req.body?.status)
       ? req.body.status
@@ -1950,7 +2029,8 @@ export async function createApp(): Promise<express.Express> {
     const existing = attendanceRecords.find((a) => a.id === req.params.id);
     if (!existing) {
       if (IS_VERCEL) {
-        res.json({ deletedId: req.params.id, members, activityLogs });
+        recordActivityLog(actor, 'Hapus Catatan Absensi / Izin', `Catatan ${req.params.id} dihapus.`);
+        res.json({ deletedId: req.params.id, notInMemory: true, activityLogs });
         return;
       }
       res.status(404).json({ error: 'Catatan absensi / izin tidak ditemukan.' });
@@ -2103,12 +2183,60 @@ export async function createApp(): Promise<express.Express> {
   app.patch('/api/supervisor/duty/:id', (req: Request, res: Response) => {
     const actor = resolveSupervisorActor(req);
     const idx = dutyRecords.findIndex((d) => d.id === req.params.id);
+    const body = req.body ?? {};
     if (idx === -1) {
+      if (IS_VERCEL) {
+        const nextState: 'ACTIVE' | 'COMPLETED' = body.dutyState === 'ACTIVE' ? 'ACTIVE' : 'COMPLETED';
+        const nextSector =
+          typeof body.sector === 'string' && body.sector.trim()
+            ? body.sector.trim().slice(0, 100)
+            : 'Unit Medis';
+        const nextShift =
+          typeof body.shift === 'string' && body.shift.trim()
+            ? body.shift.trim().slice(0, 40)
+            : 'Shift Pagi';
+        const nextNotes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 220) : '';
+        const nextSummary =
+          typeof body.summary === 'string' && body.summary.trim()
+            ? body.summary.trim().slice(0, 220)
+            : nextNotes || `${nextSector} · ${nextShift}`;
+        const rehydrated: DutyRecord = {
+          id: String(req.params.id),
+          memberId: String(body.memberId || ''),
+          badgeId: String(body.badgeId || 'SAMD').slice(0, 24),
+          memberName: String(body.memberName || 'Anggota').slice(0, 100),
+          rank: String(body.rank || 'Paramedis').slice(0, 80),
+          sector: nextSector,
+          shift: nextShift,
+          startedAt: String(body.startedAt || new Date().toISOString().replace('T', ' ').slice(0, 16)),
+          endedAt:
+            nextState === 'ACTIVE'
+              ? 'Berlangsung'
+              : String(body.endedAt || new Date().toISOString().replace('T', ' ').slice(0, 16)),
+          durationHours:
+            typeof body.durationHours === 'number' && Number.isFinite(body.durationHours)
+              ? Math.max(0.5, Math.min(24, Number(body.durationHours)))
+              : 8,
+          patientsHandled:
+            typeof body.patientsHandled === 'number' && Number.isFinite(body.patientsHandled)
+              ? Math.max(0, Math.min(200, Math.round(body.patientsHandled)))
+              : 0,
+          dutyState: nextState,
+          summary: nextSummary,
+          notes: nextNotes,
+        };
+        recordActivityLog(
+          actor,
+          'Perbarui Catatan Duty',
+          `${rehydrated.memberName} · ${rehydrated.sector} (${rehydrated.dutyState})`
+        );
+        res.json({ duty: rehydrated, notInMemory: true, activityLogs });
+        return;
+      }
       res.status(404).json({ error: 'Duty record not found.' });
       return;
     }
     const existing = dutyRecords[idx];
-    const body = req.body ?? {};
     const nextState: 'ACTIVE' | 'COMPLETED' =
       body.dutyState === 'ACTIVE'
         ? 'ACTIVE'
@@ -2171,7 +2299,8 @@ export async function createApp(): Promise<express.Express> {
     const existing = dutyRecords.find((d) => d.id === req.params.id);
     if (!existing) {
       if (IS_VERCEL) {
-        res.json({ deletedId: req.params.id, activityLogs });
+        recordActivityLog(actor, 'Hapus Catatan Duty', `Catatan duty ${req.params.id} dihapus.`);
+        res.json({ deletedId: req.params.id, notInMemory: true, activityLogs });
         return;
       }
       res.status(404).json({ error: 'Catatan duty tidak ditemukan.' });
@@ -2190,13 +2319,77 @@ export async function createApp(): Promise<express.Express> {
   app.patch('/api/supervisor/members/:id', (req: Request, res: Response) => {
     const actor = resolveSupervisorActor(req);
     const idx = members.findIndex((m) => m.id === req.params.id);
+    const body = req.body ?? {};
+    const validTiers = ['command', 'specialist', 'paramedic'] as const;
     if (idx === -1) {
+      if (IS_VERCEL) {
+        const nextRankTier = validTiers.includes(body.rankTier) ? body.rankTier : 'paramedic';
+        const nextGajiAwal =
+          typeof body.gajiAwalNum === 'number' && Number.isFinite(body.gajiAwalNum)
+            ? Math.max(0, Math.round(body.gajiAwalNum))
+            : 0;
+        const nextPotongan =
+          typeof body.potonganNum === 'number' && Number.isFinite(body.potonganNum)
+            ? Math.max(0, Math.round(body.potonganNum))
+            : 0;
+        const nextBonus =
+          typeof body.bonusNum === 'number' && Number.isFinite(body.bonusNum)
+            ? Math.max(0, Math.round(body.bonusNum))
+            : 0;
+        const nextTotalSalaryNum = Math.max(0, nextGajiAwal + nextBonus - nextPotongan);
+        const nextSalaryBreakdown = calculateSalaryTaxBreakdown(nextTotalSalaryNum);
+        const rehydrated: DepartmentMember = {
+          id: String(req.params.id),
+          badgeId:
+            typeof body.badgeId === 'string' && body.badgeId.trim()
+              ? body.badgeId.trim().slice(0, 24)
+              : 'SAMD-001',
+          name:
+            typeof body.name === 'string' && body.name.trim()
+              ? body.name.trim().slice(0, 100)
+              : 'Anggota SAMD',
+          rank:
+            typeof body.rank === 'string' && body.rank.trim()
+              ? body.rank.trim().slice(0, 80)
+              : 'Paramedis',
+          rankTier: nextRankTier,
+          division:
+            typeof body.division === 'string' && body.division.trim()
+              ? body.division.trim().slice(0, 80)
+              : 'Keperawatan',
+          specialty:
+            typeof body.specialty === 'string' && body.specialty.trim()
+              ? body.specialty.trim().slice(0, 120)
+              : 'Layanan Medis Terpadu',
+          languages: 'ID · EN',
+          status:
+            typeof body.status === 'string' && body.status.trim()
+              ? body.status.trim().slice(0, 30)
+              : 'On Duty',
+          reqGaji: typeof body.reqGaji === 'boolean' ? body.reqGaji : true,
+          dutyCount: Number(body.dutyCount) || 0,
+          cutiCount: Number(body.cutiCount) || 0,
+          absenCount: Number(body.absenCount) || 0,
+          gajiAwalNum: nextGajiAwal,
+          potonganNum: nextPotongan,
+          bonusNum: nextBonus,
+          totalSalaryNum: nextSalaryBreakdown.grossSalary,
+          taxAmountNum: nextSalaryBreakdown.taxAmount,
+          netSalaryNum: nextSalaryBreakdown.netSalary,
+          totalSalary: `Rp.${nextSalaryBreakdown.grossSalary.toLocaleString('en-US')}`,
+        };
+        recordActivityLog(
+          actor,
+          'Perbarui Data Anggota',
+          `${rehydrated.name} (${rehydrated.badgeId}) · ${rehydrated.rank} → ${rehydrated.status}`
+        );
+        res.json({ member: rehydrated, notInMemory: true, activityLogs });
+        return;
+      }
       res.status(404).json({ error: 'Member not found.' });
       return;
     }
     const existing = members[idx];
-    const body = req.body ?? {};
-    const validTiers = ['command', 'specialist', 'paramedic'] as const;
     const nextRankTier = validTiers.includes(body.rankTier) ? body.rankTier : existing.rankTier;
     const nextGajiAwal =
       typeof body.gajiAwalNum === 'number' && Number.isFinite(body.gajiAwalNum)
@@ -2217,6 +2410,7 @@ export async function createApp(): Promise<express.Express> {
     const nextTotalSalaryNum = hasSalaryEdit
       ? Math.max(0, nextGajiAwal + nextBonus - nextPotongan)
       : existing.totalSalaryNum ?? nextGajiAwal;
+    const nextSalaryBreakdown = calculateSalaryTaxBreakdown(nextTotalSalaryNum);
     const nextTotalSalary = hasSalaryEdit
       ? `Rp.${nextTotalSalaryNum.toLocaleString('en-US')}`
       : existing.totalSalary ?? `Rp.${nextTotalSalaryNum.toLocaleString('en-US')}`;
@@ -2252,7 +2446,9 @@ export async function createApp(): Promise<express.Express> {
       gajiAwalNum: nextGajiAwal,
       potonganNum: nextPotongan,
       bonusNum: nextBonus,
-      totalSalaryNum: nextTotalSalaryNum,
+      totalSalaryNum: nextSalaryBreakdown.grossSalary,
+      taxAmountNum: nextSalaryBreakdown.taxAmount,
+      netSalaryNum: nextSalaryBreakdown.netSalary,
       totalSalary: nextTotalSalary,
     };
     members[idx] = updated;
@@ -2275,7 +2471,8 @@ export async function createApp(): Promise<express.Express> {
     const existing = members.find((m) => m.id === req.params.id);
     if (!existing) {
       if (IS_VERCEL) {
-        res.json({ deletedId: req.params.id, members, activityLogs });
+        recordActivityLog(actor, 'Hapus Anggota', `Anggota ${req.params.id} dihapus.`);
+        res.json({ deletedId: req.params.id, notInMemory: true, activityLogs });
         return;
       }
       res.status(404).json({ error: 'Anggota tidak ditemukan.' });
@@ -2651,6 +2848,7 @@ export async function createApp(): Promise<express.Express> {
         ? Math.max(0, Math.round(body.potonganNum))
         : 0;
     const totalSalaryNum = Math.max(0, gajiAwalNum + bonusNum - potonganNum);
+    const salaryBreakdown = calculateSalaryTaxBreakdown(totalSalaryNum);
     const newMember: DepartmentMember = {
       id: `mem-${Date.now()}`,
       badgeId: requestedBadge,
@@ -2668,8 +2866,10 @@ export async function createApp(): Promise<express.Express> {
       gajiAwalNum,
       potonganNum,
       bonusNum,
-      totalSalaryNum,
-      totalSalary: `Rp.${totalSalaryNum.toLocaleString('en-US')}`,
+      totalSalaryNum: salaryBreakdown.grossSalary,
+      taxAmountNum: salaryBreakdown.taxAmount,
+      netSalaryNum: salaryBreakdown.netSalary,
+      totalSalary: `Rp.${salaryBreakdown.grossSalary.toLocaleString('en-US')}`,
     };
     members = [newMember, ...members];
     saveJsonFile(MEMBERS_FILE, members);

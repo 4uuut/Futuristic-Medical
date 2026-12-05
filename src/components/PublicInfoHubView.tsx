@@ -129,14 +129,13 @@ export const PublicHomeShowcase: React.FC<PublicHomeShowcaseProps> = ({
         <div className="p-5 flex flex-col justify-between gap-3">
           <div>
             <div className="text-xs font-mono font-semibold text-amber-700">
-              02 · TARIF &amp; BPJS 25%
+              02 · TARIF, KTA &amp; BPJS 25%
             </div>
             <h3 className="text-sm font-semibold text-slate-900 mt-1">
-              Regulasi Resmi 27 Nov 2026
+              Sistem KTA Resmi &amp; Diskon BPJS
             </h3>
             <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-              Cek harga Bandage/Pill, Vaksin, SKS, Operasi Lokal/Berat, batas pembelian harian,
-              serta diskon BPJS 25%.
+              KTA hanya berlaku bagi <strong>LSPD, LVPD, SFPD, Pemerintah, Bengkel, Pedagang, BIN, CNN</strong> (pangkat di atas Import). <strong>All TNF wajib daftar BPJS</strong> untuk mendapat diskon 25%.
             </p>
           </div>
           <div>
@@ -145,7 +144,7 @@ export const PublicHomeShowcase: React.FC<PublicHomeShowcaseProps> = ({
               onClick={() => onOpenInfoTab('fees')}
               className="text-xs font-semibold text-cyan-700 hover:text-cyan-900"
             >
-              Lihat Daftar Tarif &amp; Syarat →
+              Cek Kelayakan KTA &amp; Tarif →
             </HapticButton>
           </div>
         </div>
@@ -355,10 +354,17 @@ export const PublicHomeShowcase: React.FC<PublicHomeShowcaseProps> = ({
               </div>
             ))}
           </div>
-          <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950">
-            <strong>Regulasi 27 Nov 2026:</strong> Pemegang <strong>BPJS</strong> mendapat potongan
-            harga <strong>25%</strong> untuk Operasi &amp; Treatment. Pembelian obat/perban wajib
-            menunjukkan KTP.
+          <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950 space-y-1">
+            <div>
+              <strong>Ketentuan KTA Resmi:</strong> Hanya berlaku bagi{' '}
+              <strong>LSPD, LVPD, SFPD, Pemerintah, Bengkel, Pedagang, BIN, CNN</strong> dengan
+              pangkat <strong>di atas Import</strong> (wajib On-Duty &amp; KTP/KTA).
+            </div>
+            <div>
+              <strong>Pengecualian All TNF:</strong> KTA <strong>tidak berlaku</strong> bagi{' '}
+              <strong>All TNF</strong> — jika ingin mendapatkan diskon 25% Operasi &amp; Treatment,
+              arahkan membuat <strong>BPJS</strong>.
+            </div>
           </div>
         </div>
 
@@ -375,7 +381,7 @@ export const PublicHomeShowcase: React.FC<PublicHomeShowcaseProps> = ({
               className="text-xs font-semibold text-cyan-700 hover:text-cyan-900"
             >
               {onOpenRules
-                ? 'Baca Tata Tertib & Rules (Pasal 1–7) →'
+                ? 'Baca Tata Tertib & Rules (Pasal 1–8) →'
                 : `Baca Semua Pasal (${publicHub.regulations.length}) →`}
             </HapticButton>
           </div>
@@ -465,9 +471,12 @@ export const PublicInfoHubView: React.FC<PublicInfoHubViewProps> = ({
   const [newsQuery, setNewsQuery] = useState('');
   const [selectedNewsId, setSelectedNewsId] = useState<string | null>(null);
 
-  // Fees State
+  // Fees State & Interactive KTA / BPJS Checker
   const [feeCategory, setFeeCategory] = useState<string>('ALL');
   const [feeQuery, setFeeQuery] = useState('');
+  const [checkerFaction, setCheckerFaction] = useState<string>('LSPD');
+  const [checkerRankAboveImport, setCheckerRankAboveImport] = useState<boolean>(true);
+  const [checkerHasBpjs, setCheckerHasBpjs] = useState<boolean>(false);
 
   // Contacts Copy Feedback
   const [copiedContactId, setCopiedContactId] = useState<string | null>(null);
@@ -537,6 +546,70 @@ export const PublicInfoHubView: React.FC<PublicInfoHubViewProps> = ({
       );
     });
   }, [fees, feeCategory, feeQuery]);
+
+  const KTA_ALLOWED_FACTIONS = useMemo(
+    () => ['LSPD', 'LVPD', 'SFPD', 'Pemerintah', 'Bengkel', 'Pedagang', 'BIN', 'CNN'],
+    []
+  );
+
+  const ktaCheckEvaluation = useMemo(() => {
+    const isAllTnf = checkerFaction === 'All TNF';
+    const isCivilian = checkerFaction === 'Warga Sipil';
+    const isAllowedFaction = KTA_ALLOWED_FACTIONS.includes(checkerFaction);
+    const ktaValid = isAllowedFaction && checkerRankAboveImport;
+
+    if (isAllTnf) {
+      return {
+        ktaValid: false,
+        tone: 'rose' as const,
+        headline: 'KTA TIDAK BERLAKU BAGI ALL TNF',
+        detail: checkerHasBpjs
+          ? 'Anggota All TNF tetap tidak dapat menggunakan sistem KTA, namun karena BPJS aktif sudah dimiliki, pasien berhak mendapat potongan BPJS 25% untuk Operasi & Treatment.'
+          : 'KTA tidak berlaku bagi seluruh anggota All TNF. Jika ingin mendapatkan diskon layanan (25% Operasi & Treatment), arahkan pasien membuat BPJS baru (Rp 2.500.000).',
+        quotaLabel: 'Max 5 Paket/hari (On-Duty + KTP) · Diskon hanya via BPJS',
+      };
+    }
+
+    if (isCivilian) {
+      return {
+        ktaValid: false,
+        tone: 'slate' as const,
+        headline: 'Warga Sipil — Tanpa Hak KTA Faction',
+        detail: checkerHasBpjs
+          ? 'Warga Sipil dengan BPJS aktif mendapat potongan 25% untuk Operasi Berat (Rp 525.000), Operasi Lokal (Rp 375.000), dan Treatment (Rp 93.750).'
+          : 'Warga Sipil dikenakan tarif umum standar dan wajib menunjukkan KTP. Untuk memperoleh diskon 25% Operasi & Treatment, silakan mendaftar BPJS (Rp 2.500.000).',
+        quotaLabel: 'Max 2 Paket/hari (Wajib KTP)',
+      };
+    }
+
+    if (!checkerRankAboveImport) {
+      return {
+        ktaValid: false,
+        tone: 'amber' as const,
+        headline: `KTA Belum Berlaku — Pangkat Masih Import / Di Bawah Import (${checkerFaction})`,
+        detail: checkerHasBpjs
+          ? 'Sistem KTA hanya berlaku bagi pangkat di atas Import. Namun karena pasien memiliki BPJS aktif, potongan harga 25% Operasi & Treatment tetap berlaku.'
+          : 'Sistem KTA hanya berlaku untuk pangkat di atas Import. Arahkan personel ini untuk membuat BPJS (Rp 2.500.000) apabila ingin mendapatkan diskon layanan 25%.',
+        quotaLabel: 'Pangkat Import ke bawah wajib memakai BPJS untuk diskon',
+      };
+    }
+
+    return {
+      ktaValid,
+      tone: 'emerald' as const,
+      headline: `KTA BERLAKU RESMI — ${checkerFaction} (Pangkat Di Atas Import)`,
+      detail: checkerHasBpjs
+        ? `Memenuhi syarat Sistem KTA (${checkerFaction}, pangkat di atas Import, wajib On-Duty & KTP/KTA) sekaligus memperoleh diskon BPJS aktif 25% untuk Operasi & Treatment.`
+        : `Memenuhi syarat Sistem KTA resmi (${checkerFaction}, pangkat di atas Import). Wajib sedang On-Duty mengenakan seragam dinas dan menunjukkan KTP/KTA. Untuk potongan 25% Operasi & Treatment, lengkapi dengan BPJS aktif.`,
+      quotaLabel:
+        checkerFaction === 'LSPD' ||
+        checkerFaction === 'LVPD' ||
+        checkerFaction === 'SFPD' ||
+        checkerFaction === 'BIN'
+          ? 'Kuota Max 5 Paket/hari (On-Duty + KTP/KTA)'
+          : 'Kuota Max 4 Paket/hari (On-Duty + KTP/KTA)',
+    };
+  }, [KTA_ALLOWED_FACTIONS, checkerFaction, checkerHasBpjs, checkerRankAboveImport]);
 
   const handleCopyHotline = async (id: string, hotline: string) => {
     try {
@@ -1107,6 +1180,139 @@ export const PublicInfoHubView: React.FC<PublicInfoHubViewProps> = ({
             </div>
           </div>
 
+          {/* Interactive KTA & BPJS Eligibility Verification Tool */}
+          <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
+              <div>
+                <div className="text-xs font-mono font-semibold text-cyan-800 uppercase">
+                  Verifikator Sistem KTA &amp; Pengarahan BPJS
+                </div>
+                <h3 className="text-base font-semibold text-[#0B1F3A] mt-0.5">
+                  Cek Kelayakan KTA Faction (Hanya 8 Instansi &gt; Import · Non-All TNF)
+                </h3>
+              </div>
+              <span className="text-xs font-mono text-slate-500">
+                LSPD · LVPD · SFPD · Pemerintah · Bengkel · Pedagang · BIN · CNN
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1.5">
+                  Pilih Instansi / Faction Pasien
+                </label>
+                <select
+                  value={checkerFaction}
+                  onChange={(e) => {
+                    triggerHaptic('tap');
+                    setCheckerFaction(e.target.value);
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-cyan-600 focus:outline-none"
+                >
+                  {KTA_ALLOWED_FACTIONS.map((fac) => (
+                    <option key={fac} value={fac}>
+                      {fac} (Termasuk 8 Instansi KTA)
+                    </option>
+                  ))}
+                  <option value="All TNF">All TNF (Tidak Berlaku KTA)</option>
+                  <option value="Warga Sipil">Warga Sipil</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1.5">
+                  Pangkat / Jabatan di Instansi
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={checkerFaction === 'All TNF' || checkerFaction === 'Warga Sipil'}
+                    onClick={() => {
+                      triggerHaptic('tap');
+                      setCheckerRankAboveImport(true);
+                    }}
+                    className={`px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-45 ${
+                      checkerRankAboveImport
+                        ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    Di Atas Import
+                  </button>
+                  <button
+                    type="button"
+                    disabled={checkerFaction === 'All TNF' || checkerFaction === 'Warga Sipil'}
+                    onClick={() => {
+                      triggerHaptic('tap');
+                      setCheckerRankAboveImport(false);
+                    }}
+                    className={`px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-45 ${
+                      !checkerRankAboveImport
+                        ? 'border-amber-600 bg-amber-600 text-white'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    Import / Bawah
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1.5">
+                  Status Kepesertaan BPJS
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('tap');
+                      setCheckerHasBpjs(false);
+                    }}
+                    className={`px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      !checkerHasBpjs
+                        ? 'border-slate-800 bg-slate-800 text-white'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    Belum Punya BPJS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('tap');
+                      setCheckerHasBpjs(true);
+                    }}
+                    className={`px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      checkerHasBpjs
+                        ? 'border-emerald-700 bg-emerald-700 text-white'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    BPJS Aktif (25%)
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div
+              className={`rounded-lg border p-4 text-xs space-y-1.5 ${
+                ktaCheckEvaluation.tone === 'emerald'
+                  ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
+                  : ktaCheckEvaluation.tone === 'rose'
+                    ? 'border-rose-200 bg-rose-50/80 text-rose-950'
+                    : ktaCheckEvaluation.tone === 'amber'
+                      ? 'border-amber-200 bg-amber-50/80 text-amber-950'
+                      : 'border-slate-200 bg-slate-50 text-slate-900'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-sm">{ktaCheckEvaluation.headline}</span>
+                <span className="font-mono font-semibold">{ktaCheckEvaluation.quotaLabel}</span>
+              </div>
+              <p className="leading-relaxed">{ktaCheckEvaluation.detail}</p>
+            </div>
+          </div>
+
           {/* Batas Pembelian / Hari & Syarat Ketentuan */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-3">
@@ -1117,7 +1323,7 @@ export const PublicInfoHubView: React.FC<PublicInfoHubViewProps> = ({
                 <div className="py-2.5 flex items-center justify-between gap-4">
                   <div>
                     <div className="font-semibold text-slate-900">Warga Sipil</div>
-                    <div className="text-slate-500">Pembelian Bandage &amp; Pill standar</div>
+                    <div className="text-slate-500">Pembelian Bandage &amp; Pill standar (Wajib KTP)</div>
                   </div>
                   <div className="font-mono font-bold text-[#0B1F3A] tabular-nums">
                     Max 2 Paket / hari
@@ -1125,8 +1331,12 @@ export const PublicInfoHubView: React.FC<PublicInfoHubViewProps> = ({
                 </div>
                 <div className="py-2.5 flex items-center justify-between gap-4">
                   <div>
-                    <div className="font-semibold text-slate-900">Faction (Polisi, TNF, BIN)</div>
-                    <div className="text-slate-500">Wajib On-Duty &amp; KTP/KTA</div>
+                    <div className="font-semibold text-slate-900">
+                      Faction Keamanan (LSPD, LVPD, SFPD, BIN &amp; TNF)
+                    </div>
+                    <div className="text-slate-500">
+                      Wajib On-Duty &amp; KTP (KTA hanya LSPD/LVPD/SFPD/BIN &gt; Import; All TNF non-KTA)
+                    </div>
                   </div>
                   <div className="font-mono font-bold text-[#0B1F3A] tabular-nums">
                     Max 5 Paket / hari
@@ -1135,9 +1345,11 @@ export const PublicInfoHubView: React.FC<PublicInfoHubViewProps> = ({
                 <div className="py-2.5 flex items-center justify-between gap-4">
                   <div>
                     <div className="font-semibold text-slate-900">
-                      Faction Lain (Pemerintah, Mekanik, Resto, Ojek)
+                      Faction Lain (Pemerintah, Bengkel, Pedagang, CNN)
                     </div>
-                    <div className="text-slate-500">Wajib On-Duty &amp; KTP/KTA</div>
+                    <div className="text-slate-500">
+                      KTA berlaku untuk pangkat di atas Import · Wajib On-Duty &amp; KTP/KTA
+                    </div>
                   </div>
                   <div className="font-mono font-bold text-[#0B1F3A] tabular-nums">
                     Max 4 Paket / hari
@@ -1148,28 +1360,27 @@ export const PublicInfoHubView: React.FC<PublicInfoHubViewProps> = ({
 
             <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-3">
               <div className="text-xs font-mono font-semibold text-rose-700 uppercase">
-                Syarat &amp; Ketentuan Resmi Rumah Sakit
+                Syarat &amp; Ketentuan Resmi Sistem KTA &amp; BPJS
               </div>
               <div className="space-y-2.5 text-xs text-slate-700">
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <div className="font-semibold text-slate-900">(!) Syarat &amp; Ketentuan Umum</div>
-                  <p className="mt-1 leading-relaxed">
-                    Jika membeli obat atau perban (Bandage &amp; Pill), pembeli wajib memiliki KTP
-                    dan menunjukkannya kepada petugas EMS.
-                  </p>
-                </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <div className="font-semibold text-slate-900">
-                    (!) Syarat &amp; Ketentuan Anggota Faction
+                <div className="rounded-lg border border-cyan-200 bg-cyan-50/70 p-3 text-cyan-950">
+                  <div className="font-semibold">
+                    Sistem KTA Hanya Berlaku Untuk 8 Instansi (Pangkat Di Atas Import)
                   </div>
                   <p className="mt-1 leading-relaxed">
-                    Wajib On-Duty (mengenakan baju dinas resmi) dan wajib menunjukkan KTP atau KTA
-                    saat transaksi.
+                    Berlaku eksklusif bagi <strong>LSPD, LVPD, SFPD, Pemerintah, Bengkel, Pedagang, BIN, dan CNN</strong> yang berpangkat <strong>di atas Import</strong>, sedang On-Duty (baju dinas resmi), serta menunjukkan KTP/KTA.
+                  </p>
+                </div>
+                <div className="rounded-lg border border-rose-200 bg-rose-50/80 p-3 text-rose-950">
+                  <div className="font-semibold">
+                    (!) KTA Tidak Berlaku Bagi All TNF — Arahkan Membuat BPJS
+                  </div>
+                  <p className="mt-1 leading-relaxed">
+                    Seluruh personel <strong>All TNF</strong> tidak dapat menggunakan KTA. Jika ingin mendapatkan diskon layanan medis (25% Operasi &amp; Treatment), arahkan mereka mendaftar <strong>BPJS (Rp 2.500.000)</strong>.
                   </p>
                 </div>
                 <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-950">
-                  <strong>Catatan BPJS:</strong> Jika sudah memiliki BPJS, biaya Operasi dan
-                  Treatment dipotong harga <strong>25%</strong>.
+                  <strong>Catatan Pembelian &amp; BPJS:</strong> Pembeli Bandage/Pill wajib menunjukkan KTP. Pemegang <strong>BPJS aktif</strong> mendapat potongan <strong>25%</strong> untuk Operasi Berat (Rp 525.000), Operasi Lokal (Rp 375.000), dan Treatment (Rp 93.750).
                 </div>
               </div>
             </div>
@@ -1255,6 +1466,30 @@ export const PublicInfoHubView: React.FC<PublicInfoHubViewProps> = ({
                 Buka Rules &amp; Tata Tertib LSMD →
               </HapticButton>
             )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="rounded-xl border border-cyan-200 bg-cyan-50/70 p-4 space-y-1.5 text-xs text-cyan-950">
+              <div className="font-mono font-bold text-cyan-800">KEBIJAKAN KTA RESMI</div>
+              <div className="font-semibold text-sm">Khusus 8 Instansi (Di Atas Import)</div>
+              <p className="leading-relaxed">
+                Sistem KTA hanya berlaku bagi <strong>LSPD, LVPD, SFPD, Pemerintah, Bengkel, Pedagang, BIN, dan CNN</strong> yang berpangkat <strong>di atas Import</strong> serta sedang On-Duty.
+              </p>
+            </div>
+            <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-4 space-y-1.5 text-xs text-rose-950">
+              <div className="font-mono font-bold text-rose-800">PENGECUALIAN ALL TNF</div>
+              <div className="font-semibold text-sm">All TNF Tidak Berlaku KTA → Daftar BPJS</div>
+              <p className="leading-relaxed">
+                KTA <strong>tidak berlaku bagi All TNF</strong>. Jika anggota All TNF ingin mendapatkan diskon layanan (25% Operasi &amp; Treatment), arahkan untuk membuat <strong>BPJS</strong>.
+              </p>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-1.5 text-xs text-emerald-950">
+              <div className="font-mono font-bold text-emerald-800">KEBIJAKAN PENGGAJIAN SAMD</div>
+              <div className="font-semibold text-sm">Cair Setiap 3 Minggu · Pajak 15% (≥ Rp4 Jt)</div>
+              <p className="leading-relaxed">
+                Gaji anggota SAMD dicairkan setiap <strong>3 minggu sekali</strong>. Anggota dengan gaji <strong>Rp 4.000.000 ke atas</strong> dikenakan potongan pajak <strong>15%</strong>.
+              </p>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">

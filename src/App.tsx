@@ -148,6 +148,9 @@ export default function App() {
   const lastSiteConfigTsRef = useRef<number>(0);
   const lastPublicHubTsRef = useRef<number>(0);
   const lastMembersSyncTsRef = useRef<number>(0);
+  const lastLocalSiteConfigEditRef = useRef<number>(0);
+  const lastLocalPublicHubEditRef = useRef<number>(0);
+  const lastLocalMembersEditRef = useRef<number>(0);
   const hasCloudRosterRef = useRef<boolean>(false);
   const hasCloudSiteConfigRef = useRef<boolean>(false);
   const hasCloudPublicHubRef = useRef<boolean>(false);
@@ -165,13 +168,19 @@ export default function App() {
 
   const applySiteConfigIfFresher = useCallback(
     (cfg: SiteConfigOverride, tsOverride?: number, fromCloud = false) => {
+      const incomingTs =
+        tsOverride ?? (cfg.updatedAt ? Date.parse(cfg.updatedAt) || Date.now() : Date.now());
       if (fromCloud) {
+        if (
+          lastLocalSiteConfigEditRef.current > 0 &&
+          incomingTs < lastLocalSiteConfigEditRef.current - 2000
+        ) {
+          return;
+        }
         hasCloudSiteConfigRef.current = true;
       } else if (hasCloudSiteConfigRef.current && !tsOverride) {
         return;
       }
-      const incomingTs =
-        tsOverride ?? (cfg.updatedAt ? Date.parse(cfg.updatedAt) || Date.now() : Date.now());
       if (fromCloud || incomingTs >= lastSiteConfigTsRef.current) {
         lastSiteConfigTsRef.current = Math.max(lastSiteConfigTsRef.current, incomingTs);
         setSiteConfig(cfg);
@@ -182,13 +191,19 @@ export default function App() {
 
   const applyPublicHubIfFresher = useCallback(
     (hub: PublicInfoHubData, tsOverride?: number, fromCloud = false) => {
+      const incomingTs =
+        tsOverride ?? (hub.updatedAt ? Date.parse(hub.updatedAt) || Date.now() : Date.now());
       if (fromCloud) {
+        if (
+          lastLocalPublicHubEditRef.current > 0 &&
+          incomingTs < lastLocalPublicHubEditRef.current - 2000
+        ) {
+          return;
+        }
         hasCloudPublicHubRef.current = true;
       } else if (hasCloudPublicHubRef.current && !tsOverride) {
         return;
       }
-      const incomingTs =
-        tsOverride ?? (hub.updatedAt ? Date.parse(hub.updatedAt) || Date.now() : Date.now());
       if (fromCloud || incomingTs >= lastPublicHubTsRef.current) {
         lastPublicHubTsRef.current = Math.max(lastPublicHubTsRef.current, incomingTs);
         setPublicHub(hub);
@@ -199,12 +214,18 @@ export default function App() {
 
   const applyMembersIfFresher = useCallback(
     (list: DepartmentMember[], tsOverride?: number, fromCloud = false) => {
+      const incomingTs = tsOverride ?? Date.now();
       if (fromCloud) {
+        if (
+          lastLocalMembersEditRef.current > 0 &&
+          incomingTs < lastLocalMembersEditRef.current - 2000
+        ) {
+          return;
+        }
         hasCloudRosterRef.current = true;
       } else if (hasCloudRosterRef.current && !tsOverride) {
         return;
       }
-      const incomingTs = tsOverride ?? Date.now();
       if (fromCloud || incomingTs >= lastMembersSyncTsRef.current) {
         lastMembersSyncTsRef.current = Math.max(lastMembersSyncTsRef.current, incomingTs);
         setMembers(list);
@@ -461,6 +482,33 @@ export default function App() {
       });
     },
     []
+  );
+
+  const handleSupervisorSiteConfigSynced = useCallback(
+    (cfg: SiteConfigOverride) => {
+      const now = Date.now();
+      lastLocalSiteConfigEditRef.current = now;
+      applySiteConfigIfFresher(cfg, now);
+    },
+    [applySiteConfigIfFresher]
+  );
+
+  const handleSupervisorMembersSynced = useCallback(
+    (list: DepartmentMember[]) => {
+      const now = Date.now();
+      lastLocalMembersEditRef.current = now;
+      applyMembersIfFresher(list, now);
+    },
+    [applyMembersIfFresher]
+  );
+
+  const handleSupervisorPublicHubSynced = useCallback(
+    (hub: PublicInfoHubData) => {
+      const now = Date.now();
+      lastLocalPublicHubEditRef.current = now;
+      applyPublicHubIfFresher(hub, now);
+    },
+    [applyPublicHubIfFresher]
   );
 
 
@@ -957,11 +1005,11 @@ export default function App() {
             onChangeTab={handleChangeSupervisorTab}
             onExitToMain={() => navigateTo('home')}
             onLogout={handleLogoutSupervisor}
-            onSiteConfigSynced={(cfg) => applySiteConfigIfFresher(cfg, Date.now())}
-            onMembersSynced={(list) => applyMembersIfFresher(list, Date.now())}
+            onSiteConfigSynced={handleSupervisorSiteConfigSynced}
+            onMembersSynced={handleSupervisorMembersSynced}
             onPatientCreated={handlePatientCreated}
             onPatientsSynced={setPatients}
-            onPublicHubSynced={(hub) => applyPublicHubIfFresher(hub, Date.now())}
+            onPublicHubSynced={handleSupervisorPublicHubSynced}
           />
         )}
       </main>

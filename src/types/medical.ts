@@ -115,6 +115,8 @@ export interface DepartmentMember {
   potonganNum?: number;
   bonusNum?: number;
   totalSalaryNum?: number;
+  taxAmountNum?: number;
+  netSalaryNum?: number;
   dailyAttendance?: Record<string, string>;
 }
 

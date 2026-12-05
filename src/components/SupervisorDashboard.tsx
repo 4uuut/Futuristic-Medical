@@ -49,9 +49,13 @@ import type {
 import { HapticButton } from './HapticButton';
 import { triggerHaptic } from '../utils/haptics';
 import {
+  calculateSalaryTaxBreakdown,
   detectCsvTarget,
   parseDepartmentCsv,
   parsePatientsCsv,
+  resolveMemberSalaryBreakdown,
+  SALARY_PAYOUT_CYCLE_WEEKS,
+  SALARY_TAX_THRESHOLD,
   type ParsedCsvImportResult,
 } from '../utils/samdCsvParser';
 import {
@@ -596,6 +600,25 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     };
   }, []);
 
+  const onMembersSyncedRef = useRef(onMembersSynced);
+  const onPublicHubSyncedRef = useRef(onPublicHubSynced);
+  const onSiteConfigSyncedRef = useRef(onSiteConfigSynced);
+  const csvPeriodLabelRef = useRef(csvPeriodLabel);
+  const lastLocalPublicHubSaveRef = useRef<number>(0);
+
+  useEffect(() => {
+    onMembersSyncedRef.current = onMembersSynced;
+  }, [onMembersSynced]);
+  useEffect(() => {
+    onPublicHubSyncedRef.current = onPublicHubSynced;
+  }, [onPublicHubSynced]);
+  useEffect(() => {
+    onSiteConfigSyncedRef.current = onSiteConfigSynced;
+  }, [onSiteConfigSynced]);
+  useEffect(() => {
+    csvPeriodLabelRef.current = csvPeriodLabel;
+  }, [csvPeriodLabel]);
+
   // Listen to Live Public Firestore Sync (keeps Dashboard & Upload SAMD synced between AI Studio & Vercel)
   useEffect(() => {
     let active = true;
@@ -607,11 +630,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         setMembers(cloudMembers);
         setAttendance(cloudAtt);
         setDuties(cloudDuties);
-        onMembersSynced(cloudMembers);
+        onMembersSyncedRef.current(cloudMembers);
         if (meta.lastSummary) {
           setLastCsvImportSummary({
             fileName: meta.lastFileName || 'Data Cloud SAMD',
-            periodLabel: meta.lastPeriodLabel || csvPeriodLabel,
+            periodLabel: meta.lastPeriodLabel || csvPeriodLabelRef.current,
             summary: meta.lastSummary,
           });
         }
@@ -620,13 +643,19 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         if (!active) return;
         hasCloudSiteConfigRef.current = true;
         setSiteConfig(cfg);
-        onSiteConfigSynced(cfg);
+        onSiteConfigSyncedRef.current(cfg);
       },
-      onPublicHubSynced: (hub) => {
+      onPublicHubSynced: (hub, updatedAtMs) => {
         if (!active) return;
+        if (
+          lastLocalPublicHubSaveRef.current > 0 &&
+          updatedAtMs < lastLocalPublicHubSaveRef.current - 2000
+        ) {
+          return;
+        }
         hasCloudPublicHubRef.current = true;
         setPublicHub(hub);
-        onPublicHubSynced?.(hub);
+        onPublicHubSyncedRef.current?.(hub);
       },
       onError: (err) => {
         console.warn('Cloud public sync warning:', err.message);
@@ -636,7 +665,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       active = false;
       unsub();
     };
-  }, [csvPeriodLabel, onMembersSynced, onPublicHubSynced, onSiteConfigSynced]);
+  }, []);
 
   // Listen to Admin CSV Batches & Activity Logs in Firestore
   useEffect(() => {
@@ -831,7 +860,15 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     const eligiblePotongan = eligibleSalaryMembers.reduce((sum, m) => sum + (m.potonganNum ?? 0), 0);
     const eligibleBonus = eligibleSalaryMembers.reduce((sum, m) => sum + (m.bonusNum ?? 0), 0);
     const eligibleWeeklySalary = eligibleSalaryMembers.reduce(
-      (sum, m) => sum + (m.totalSalaryNum ?? m.gajiAwalNum ?? 0),
+      (sum, m) => sum + resolveMemberSalaryBreakdown(m).grossSalary,
+      0
+    );
+    const eligibleTaxTotal = eligibleSalaryMembers.reduce(
+      (sum, m) => sum + resolveMemberSalaryBreakdown(m).taxAmount,
+      0
+    );
+    const eligibleNetWeeklySalary = eligibleSalaryMembers.reduce(
+      (sum, m) => sum + resolveMemberSalaryBreakdown(m).netSalary,
       0
     );
 
@@ -839,13 +876,32 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     const potonganTotal = reqGajiMembers.reduce((sum, m) => sum + (m.potonganNum ?? 0), 0);
     const bonusTotal = reqGajiMembers.reduce((sum, m) => sum + (m.bonusNum ?? 0), 0);
     const totalWeeklySalary = reqGajiMembers.reduce(
-      (sum, m) => sum + (m.totalSalaryNum ?? m.gajiAwalNum ?? 0),
+      (sum, m) => sum + resolveMemberSalaryBreakdown(m).grossSalary,
+      0
+    );
+    const totalTaxReqGaji = reqGajiMembers.reduce(
+      (sum, m) => sum + resolveMemberSalaryBreakdown(m).taxAmount,
+      0
+    );
+    const totalNetWeeklySalary = reqGajiMembers.reduce(
+      (sum, m) => sum + resolveMemberSalaryBreakdown(m).netSalary,
       0
     );
     const allMembersSalaryTotal = members.reduce(
-      (sum, m) => sum + (m.totalSalaryNum ?? m.gajiAwalNum ?? 0),
+      (sum, m) => sum + resolveMemberSalaryBreakdown(m).grossSalary,
       0
     );
+    const allMembersTaxTotal = members.reduce(
+      (sum, m) => sum + resolveMemberSalaryBreakdown(m).taxAmount,
+      0
+    );
+    const allMembersNetSalaryTotal = members.reduce(
+      (sum, m) => sum + resolveMemberSalaryBreakdown(m).netSalary,
+      0
+    );
+    const taxableMemberCount = members.filter(
+      (m) => resolveMemberSalaryBreakdown(m).isTaxable
+    ).length;
 
     // Attendance & Hours per member map
     const memberStatsMap = new Map<
@@ -914,10 +970,10 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       curr.totalSess += st.hadir + st.telat + st.izin + st.alpa;
       curr.hours += st.hours;
       if (st.member.reqGaji) {
-        const memSal = st.member.totalSalaryNum ?? st.member.gajiAwalNum ?? 0;
-        curr.salary += memSal;
+        const memBreakdown = resolveMemberSalaryBreakdown(st.member);
+        curr.salary += memBreakdown.netSalary;
         if (getEffectiveDutyCount(st.member) >= 3) {
-          curr.eligibleSalary += memSal;
+          curr.eligibleSalary += memBreakdown.netSalary;
         }
       }
       divisionMap.set(div, curr);
@@ -1007,11 +1063,18 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       eligiblePotongan,
       eligibleBonus,
       eligibleWeeklySalary,
+      eligibleTaxTotal,
+      eligibleNetWeeklySalary,
       gajiAwalTotal,
       potonganTotal,
       bonusTotal,
       totalWeeklySalary,
+      totalTaxReqGaji,
+      totalNetWeeklySalary,
       allMembersSalaryTotal,
+      allMembersTaxTotal,
+      allMembersNetSalaryTotal,
+      taxableMemberCount,
       memberStats,
       divisionBreakdown,
       salaryByDivision,
@@ -1084,12 +1147,23 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     const totalJam = rows.reduce((s, r) => s + r.totalHours, 0);
     const totalReqGaji = rows
       .filter((r) => r.member.reqGaji)
-      .reduce((s, r) => s + (r.member.totalSalaryNum ?? r.member.gajiAwalNum ?? 0), 0);
+      .reduce((s, r) => s + resolveMemberSalaryBreakdown(r.member).grossSalary, 0);
+    const totalReqGajiNet = rows
+      .filter((r) => r.member.reqGaji)
+      .reduce((s, r) => s + resolveMemberSalaryBreakdown(r.member).netSalary, 0);
     const eligibleRows = rows.filter(
       (r) => r.member.reqGaji && Math.max(r.hadir, getEffectiveDutyCount(r.member)) >= 3
     );
     const totalEligibleGaji = eligibleRows.reduce(
-      (s, r) => s + (r.member.totalSalaryNum ?? r.member.gajiAwalNum ?? 0),
+      (s, r) => s + resolveMemberSalaryBreakdown(r.member).grossSalary,
+      0
+    );
+    const totalEligibleTax = eligibleRows.reduce(
+      (s, r) => s + resolveMemberSalaryBreakdown(r.member).taxAmount,
+      0
+    );
+    const totalEligibleNetGaji = eligibleRows.reduce(
+      (s, r) => s + resolveMemberSalaryBreakdown(r.member).netSalary,
       0
     );
 
@@ -1099,8 +1173,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       avgRate,
       totalJam: Math.round(totalJam),
       totalReqGaji,
+      totalReqGajiNet,
       eligibleCount: eligibleRows.length,
       totalEligibleGaji,
+      totalEligibleTax,
+      totalEligibleNetGaji,
     };
   }, [attendance, duties, members, monthlyQuery, monthlyUnitFilter, selectedMonth]);
 
@@ -1220,6 +1297,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   };
 
   const handleCompleteDuty = async (id: string) => {
+    const existingDuty = dutiesRef.current.find((d) => d.id === id);
     setSavingDutyId(id);
     setDataError(null);
     try {
@@ -1228,12 +1306,33 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ dutyState: 'COMPLETED' }),
+        body: JSON.stringify({
+          dutyState: 'COMPLETED',
+          ...(existingDuty
+            ? {
+                memberId: existingDuty.memberId,
+                badgeId: existingDuty.badgeId,
+                memberName: existingDuty.memberName,
+                rank: existingDuty.rank,
+                sector: existingDuty.sector,
+                shift: existingDuty.shift,
+                startedAt: existingDuty.startedAt,
+                durationHours: existingDuty.durationHours,
+                patientsHandled: existingDuty.patientsHandled,
+                summary: existingDuty.summary,
+                notes: existingDuty.notes,
+              }
+            : {}),
+        }),
       });
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menyelesaikan duty.');
       triggerHaptic('confirm');
-      const nextDuties = dutiesRef.current.map((d) => (d.id === id ? data.duty : d));
+      const updatedDuty: DutyRecord =
+        data.notInMemory && existingDuty
+          ? { ...existingDuty, ...data.duty, dutyState: 'COMPLETED' }
+          : data.duty;
+      const nextDuties = dutiesRef.current.map((d) => (d.id === id ? updatedDuty : d));
       setDuties(nextDuties);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       if (cloudUser && cloudAdminAccess.isAdmin) {
@@ -1248,7 +1347,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
           activityLog: data.activityLogs?.[0],
         }).catch((e) => console.warn('Cloud complete duty sync warning:', e));
       }
-      setStatusMessage(`Duty ${data.duty.memberName} ditandai Selesai.`);
+      setStatusMessage(`Duty ${updatedDuty.memberName} ditandai Selesai.`);
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal memperbarui duty.');
@@ -1263,6 +1362,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       setDataError('Sektor / tugas duty tidak boleh kosong.');
       return;
     }
+    const existingDuty = dutiesRef.current.find((d) => d.id === editingDuty.id);
     setSavingDutyId(editingDuty.id);
     setDataError(null);
     setStatusMessage(null);
@@ -1271,6 +1371,16 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(existingDuty
+            ? {
+                memberId: existingDuty.memberId,
+                badgeId: existingDuty.badgeId,
+                memberName: existingDuty.memberName,
+                rank: existingDuty.rank,
+                startedAt: existingDuty.startedAt,
+                endedAt: existingDuty.endedAt,
+              }
+            : {}),
           sector: editingDuty.sector.trim(),
           shift: editingDuty.shift.trim(),
           durationHours: Number(editingDuty.durationHours) || 1,
@@ -1283,7 +1393,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memperbarui catatan duty.');
       triggerHaptic('confirm');
-      const nextDuties = dutiesRef.current.map((d) => (d.id === editingDuty.id ? data.duty : d));
+      const updatedDuty: DutyRecord =
+        data.notInMemory && existingDuty ? { ...existingDuty, ...data.duty } : data.duty;
+      const nextDuties = dutiesRef.current.map((d) =>
+        d.id === editingDuty.id ? updatedDuty : d
+      );
       setDuties(nextDuties);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       if (cloudUser && cloudAdminAccess.isAdmin) {
@@ -1299,7 +1413,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         }).catch((e) => console.warn('Cloud edit duty sync warning:', e));
       }
       setEditingDuty(null);
-      setStatusMessage(`Catatan duty ${data.duty.memberName} berhasil diperbarui.`);
+      setStatusMessage(`Catatan duty ${updatedDuty.memberName} berhasil diperbarui.`);
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal memperbarui catatan duty.');
@@ -1481,6 +1595,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
 
   const handleSaveEditIzin = async () => {
     if (!editingIzin) return;
+    const existingAtt = attendanceRef.current.find((a) => a.id === editingIzin.id);
     setSavingIzinId(editingIzin.id);
     setDataError(null);
     setStatusMessage(null);
@@ -1489,6 +1604,18 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(existingAtt
+            ? {
+                date: existingAtt.date,
+                memberId: existingAtt.memberId,
+                badgeId: existingAtt.badgeId,
+                memberName: existingAtt.memberName,
+                rank: existingAtt.rank,
+                shift: existingAtt.shift,
+                checkIn: existingAtt.checkIn,
+                checkOut: existingAtt.checkOut,
+              }
+            : {}),
           status: editingIzin.status,
           notes: editingIzin.notes.trim(),
         }),
@@ -1496,14 +1623,44 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memperbarui pengajuan izin.');
       triggerHaptic('confirm');
+      const updatedAtt: AttendanceRecord =
+        data.notInMemory && existingAtt
+          ? { ...existingAtt, status: editingIzin.status, notes: editingIzin.notes.trim() }
+          : data.attendance;
       const nextAtt = attendanceRef.current.map((a) =>
-        a.id === editingIzin.id ? data.attendance : a
+        a.id === editingIzin.id ? updatedAtt : a
       );
       setAttendance(nextAtt);
+      let nextMembers = membersRef.current;
+      if (!data.notInMemory && Array.isArray(data.members)) {
+        nextMembers = data.members;
+        setMembers(nextMembers);
+        onMembersSynced(nextMembers);
+      } else if (existingAtt && existingAtt.status !== editingIzin.status) {
+        const deltaFor = (s: AttendanceStatus, d: number) => ({
+          duty: s === 'HADIR' || s === 'TERLAMBAT' ? d : 0,
+          izin: s === 'IZIN' || s === 'CUTI' ? d : 0,
+          alpa: s === 'ABSEN' ? d : 0,
+        });
+        const minus = deltaFor(existingAtt.status, -1);
+        const plus = deltaFor(editingIzin.status, 1);
+        nextMembers = membersRef.current.map((m) =>
+          m.id === existingAtt.memberId
+            ? {
+                ...m,
+                dutyCount: Math.max(0, (m.dutyCount ?? 0) + minus.duty + plus.duty),
+                cutiCount: Math.max(0, (m.cutiCount ?? 0) + minus.izin + plus.izin),
+                absenCount: Math.max(0, (m.absenCount ?? 0) + minus.alpa + plus.alpa),
+              }
+            : m
+        );
+        setMembers(nextMembers);
+        onMembersSynced(nextMembers);
+      }
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       if (cloudUser && cloudAdminAccess.isAdmin) {
         publishRosterToFirestore({
-          members: membersRef.current,
+          members: nextMembers,
           attendanceRecords: nextAtt,
           dutyRecords: dutiesRef.current,
           lastFileName: lastCsvImportSummary?.fileName || csvFileName,
@@ -1514,7 +1671,9 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         }).catch((e) => console.warn('Cloud edit izin sync warning:', e));
       }
       setEditingIzin(null);
-      setStatusMessage(`Status pengajuan ${data.attendance.memberName} diperbarui menjadi ${data.attendance.status}.`);
+      setStatusMessage(
+        `Status pengajuan ${updatedAtt.memberName} diperbarui menjadi ${updatedAtt.status}.`
+      );
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal memperbarui pengajuan izin.');
@@ -1536,10 +1695,32 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       triggerHaptic('confirm');
       const nextAtt = attendanceRef.current.filter((a) => a.id !== record.id);
       setAttendance(nextAtt);
+      let nextMembers = membersRef.current;
+      if (!data.notInMemory && Array.isArray(data.members)) {
+        nextMembers = data.members;
+        setMembers(nextMembers);
+        onMembersSynced(nextMembers);
+      } else {
+        const isDuty = record.status === 'HADIR' || record.status === 'TERLAMBAT';
+        const isIzin = record.status === 'IZIN' || record.status === 'CUTI';
+        const isAlpa = record.status === 'ABSEN';
+        nextMembers = membersRef.current.map((m) =>
+          m.id === record.memberId
+            ? {
+                ...m,
+                dutyCount: Math.max(0, (m.dutyCount ?? 0) - (isDuty ? 1 : 0)),
+                cutiCount: Math.max(0, (m.cutiCount ?? 0) - (isIzin ? 1 : 0)),
+                absenCount: Math.max(0, (m.absenCount ?? 0) - (isAlpa ? 1 : 0)),
+              }
+            : m
+        );
+        setMembers(nextMembers);
+        onMembersSynced(nextMembers);
+      }
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       if (cloudUser && cloudAdminAccess.isAdmin) {
         publishRosterToFirestore({
-          members: membersRef.current,
+          members: nextMembers,
           attendanceRecords: nextAtt,
           dutyRecords: dutiesRef.current,
           lastFileName: lastCsvImportSummary?.fileName || csvFileName,
@@ -1623,21 +1804,28 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       'Alpa',
       'Total Jam',
       'Rate (%)',
-      'Gaji Terakhir',
+      'Gaji Bruto',
+      'Pajak 15% (>=4 Jt)',
+      'Gaji Bersih (3 Minggu)',
     ];
-    const rows = monthlyFilteredStats.rows.map((r) => [
-      csvSafeCell(r.member.badgeId),
-      csvSafeCell(r.member.name),
-      csvSafeCell(r.member.rank),
-      csvSafeCell(r.member.reqGaji ? 'Sudah' : 'Belum'),
-      csvSafeCell(r.hadir),
-      csvSafeCell(r.telat),
-      csvSafeCell(r.izin),
-      csvSafeCell(r.alpa),
-      csvSafeCell(`${r.totalHours} jam`),
-      csvSafeCell(`${r.rate}%`),
-      csvSafeCell(r.member.totalSalary || formatRupiah(r.member.totalSalaryNum ?? 0)),
-    ]);
+    const rows = monthlyFilteredStats.rows.map((r) => {
+      const breakdown = resolveMemberSalaryBreakdown(r.member);
+      return [
+        csvSafeCell(r.member.badgeId),
+        csvSafeCell(r.member.name),
+        csvSafeCell(r.member.rank),
+        csvSafeCell(r.member.reqGaji ? 'Sudah' : 'Belum'),
+        csvSafeCell(r.hadir),
+        csvSafeCell(r.telat),
+        csvSafeCell(r.izin),
+        csvSafeCell(r.alpa),
+        csvSafeCell(`${r.totalHours} jam`),
+        csvSafeCell(`${r.rate}%`),
+        csvSafeCell(formatRupiah(breakdown.grossSalary)),
+        csvSafeCell(formatRupiah(breakdown.taxAmount)),
+        csvSafeCell(formatRupiah(breakdown.netSalary)),
+      ];
+    });
     const csv = [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -1697,6 +1885,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   };
 
   const handleUpdateMemberStatus = async (memberId: string, nextStatus: string) => {
+    const existingMember = membersRef.current.find((m) => m.id === memberId);
     setSavingMemberId(memberId);
     setDataError(null);
     try {
@@ -1705,14 +1894,38 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({
+          ...(existingMember
+            ? {
+                name: existingMember.name,
+                badgeId: existingMember.badgeId,
+                rank: existingMember.rank,
+                rankTier: existingMember.rankTier,
+                division: existingMember.division,
+                specialty: existingMember.specialty,
+                reqGaji: existingMember.reqGaji,
+                dutyCount: existingMember.dutyCount,
+                cutiCount: existingMember.cutiCount,
+                absenCount: existingMember.absenCount,
+                gajiAwalNum: existingMember.gajiAwalNum,
+                bonusNum: existingMember.bonusNum,
+                potonganNum: existingMember.potonganNum,
+              }
+            : {}),
+          status: nextStatus,
+        }),
       });
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal mengubah status anggota.');
       triggerHaptic('confirm');
-      const nextList = Array.isArray(data.members)
-        ? data.members
-        : membersRef.current.map((m) => (m.id === memberId ? data.member : m));
+      const updatedMember: DepartmentMember =
+        data.notInMemory && existingMember
+          ? { ...existingMember, ...data.member, status: nextStatus }
+          : data.member;
+      const nextList =
+        !data.notInMemory && Array.isArray(data.members)
+          ? data.members
+          : membersRef.current.map((m) => (m.id === memberId ? updatedMember : m));
       setMembers(nextList);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       onMembersSynced(nextList);
@@ -1728,7 +1941,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
           activityLog: data.activityLogs?.[0],
         }).catch((e) => console.warn('Cloud status member sync warning:', e));
       }
-      setStatusMessage(`Status ${data.member.name} diubah menjadi ${nextStatus}.`);
+      setStatusMessage(`Status ${updatedMember.name} diubah menjadi ${nextStatus}.`);
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal memperbarui anggota.');
@@ -1743,6 +1956,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       setDataError('Nama lengkap dan pangkat anggota wajib diisi.');
       return;
     }
+    const existingMember = membersRef.current.find((m) => m.id === editingMember.id);
     setSavingMemberId(editingMember.id);
     setDataError(null);
     setStatusMessage(null);
@@ -1751,6 +1965,14 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(existingMember
+            ? {
+                specialty: existingMember.specialty,
+                dutyCount: existingMember.dutyCount,
+                cutiCount: existingMember.cutiCount,
+                absenCount: existingMember.absenCount,
+              }
+            : {}),
           name: editingMember.name.trim(),
           badgeId: editingMember.badgeId.trim(),
           rank: editingMember.rank.trim(),
@@ -1766,9 +1988,14 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memperbarui data anggota.');
       triggerHaptic('confirm');
-      const nextList = Array.isArray(data.members)
-        ? data.members
-        : membersRef.current.map((m) => (m.id === editingMember.id ? data.member : m));
+      const updatedMember: DepartmentMember =
+        data.notInMemory && existingMember
+          ? { ...existingMember, ...data.member }
+          : data.member;
+      const nextList =
+        !data.notInMemory && Array.isArray(data.members)
+          ? data.members
+          : membersRef.current.map((m) => (m.id === editingMember.id ? updatedMember : m));
       setMembers(nextList);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       onMembersSynced(nextList);
@@ -1785,7 +2012,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         }).catch((e) => console.warn('Cloud edit member sync warning:', e));
       }
       setEditingMember(null);
-      setStatusMessage(`Data anggota ${data.member.name} berhasil diperbarui.`);
+      setStatusMessage(`Data anggota ${updatedMember.name} berhasil diperbarui.`);
     } catch (err) {
       triggerHaptic('alert');
       setDataError(err instanceof Error ? err.message : 'Gagal memperbarui data anggota.');
@@ -1805,9 +2032,10 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menghapus anggota.');
       triggerHaptic('confirm');
-      const nextList = Array.isArray(data.members)
-        ? data.members
-        : membersRef.current.filter((m) => m.id !== member.id);
+      const nextList =
+        !data.notInMemory && Array.isArray(data.members)
+          ? data.members
+          : membersRef.current.filter((m) => m.id !== member.id);
       setMembers(nextList);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       onMembersSynced(nextList);
@@ -1942,8 +2170,15 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
             cloudSyncedOk = true;
           }
 
+          const eligibleNetSummary =
+            data.summary?.eligibleNetSalaryTotal ??
+            (nextMembers
+              .filter((m) => m.reqGaji && getEffectiveDutyCount(m) >= 3)
+              .reduce((sum, m) => sum + resolveMemberSalaryBreakdown(m).netSalary, 0) ||
+              data.summary?.eligibleSalaryTotal ||
+              0);
           setStatusMessage(
-            `Berhasil menyinkronkan ${data.summary?.totalRows ?? nextMembers.length} anggota (${fileNameLabel}) · Layak Gaji (≥3 Duty): ${data.summary?.eligibleSalaryCount ?? 0} (${formatRupiah(data.summary?.eligibleSalaryTotal ?? 0)})${cloudSyncedOk ? ' · Tersinkron ke Cloud (AI Studio ↔ Vercel).' : ' · Hubungkan Cloud Sync agar otomatis ikut ke Vercel.'}`
+            `Berhasil menyinkronkan ${data.summary?.totalRows ?? nextMembers.length} anggota (${fileNameLabel}) · Gaji Bersih 3 Minggu (≥3 Duty): ${data.summary?.eligibleSalaryCount ?? 0} (${formatRupiah(eligibleNetSummary)})${cloudSyncedOk ? ' · Tersinkron ke Cloud (AI Studio ↔ Vercel).' : ' · Hubungkan Cloud Sync agar otomatis ikut ke Vercel.'}`
           );
         }
         setCsvMemberPreview(null);
@@ -2331,11 +2566,13 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memperbarui pusat informasi publik.');
       triggerHaptic('sync');
-      setPublicHub(data.publicHub);
-      onPublicHubSynced?.(data.publicHub);
+      lastLocalPublicHubSaveRef.current = Date.now();
+      const savedHub: PublicInfoHubData = data.publicHub ?? nextHub;
+      setPublicHub(savedHub);
+      onPublicHubSynced?.(savedHub);
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       if (cloudUser && cloudAdminAccess.isAdmin) {
-        publishPublicHubToFirestore(data.publicHub, supervisorName).catch((err) =>
+        await publishPublicHubToFirestore(savedHub, supervisorName).catch((err) =>
           console.warn('Cloud publicHub sync warning:', err)
         );
       }
@@ -2485,6 +2722,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     status: RecruitmentApplication['status'],
     addToRoster = false
   ) => {
+    const existingApp = recruitmentApplications.find((a) => a.id === appId);
     setDataError(null);
     setStatusMessage(null);
     setSavingHubAction(true);
@@ -2494,21 +2732,40 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ status, addToRoster }),
+        body: JSON.stringify({
+          ...(existingApp
+            ? {
+                fullName: existingApp.fullName,
+                username: existingApp.username,
+                contact: existingApp.contact,
+                age: existingApp.age,
+                positionId: existingApp.positionId,
+                positionTitle: existingApp.positionTitle,
+                division: existingApp.division,
+                experience: existingApp.experience,
+                motivation: existingApp.motivation,
+                submittedAt: existingApp.submittedAt,
+              }
+            : {}),
+          status,
+          addToRoster,
+        }),
       });
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memperbarui status lamaran.');
       triggerHaptic(addToRoster ? 'sync' : 'confirm');
-      setRecruitmentApplications((prev) => prev.map((a) => (a.id === appId ? data.application : a)));
-      if (Array.isArray(data.members)) {
+      const updatedApp: RecruitmentApplication =
+        data.notInMemory && existingApp ? { ...existingApp, ...data.application, status } : data.application;
+      setRecruitmentApplications((prev) => prev.map((a) => (a.id === appId ? updatedApp : a)));
+      if (!data.notInMemory && Array.isArray(data.members)) {
         setMembers(data.members);
         onMembersSynced(data.members);
       }
       if (Array.isArray(data.activityLogs)) setActivityLogs(data.activityLogs);
       setStatusMessage(
         data.addedMember
-          ? `${data.application.fullName} diterima dan otomatis masuk Struktur Anggota (${data.addedMember.badgeId}).`
-          : `Status pelamar ${data.application.fullName} diubah menjadi ${status}.`
+          ? `${updatedApp.fullName} diterima dan otomatis masuk Struktur Anggota (${data.addedMember.badgeId}).`
+          : `Status pelamar ${updatedApp.fullName} diubah menjadi ${status}.`
       );
     } catch (err) {
       triggerHaptic('alert');
@@ -3199,16 +3456,18 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
 
             <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/30 p-5">
               <div className="text-xs font-medium text-slate-600">
-                Total Gaji (Req Gaji &amp; Min. 3 Duty)
+                Gaji Bersih / {SALARY_PAYOUT_CYCLE_WEEKS} Minggu (Req &amp; ≥3 Duty)
               </div>
               <div className="text-2xl sm:text-3xl font-bold text-emerald-700 mt-1.5 font-mono tabular-nums">
-                {formatRupiah(analytics.eligibleWeeklySalary)}
+                {formatRupiah(analytics.eligibleNetWeeklySalary)}
               </div>
               <div className="text-xs text-slate-600 mt-1 font-mono tabular-nums">
-                {analytics.eligibleSalaryCount} / {analytics.totalMembers} anggota penuhi syarat
+                {analytics.eligibleSalaryCount} / {analytics.totalMembers} anggota · Bruto{' '}
+                {formatRupiah(analytics.eligibleWeeklySalary)}
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
-                Semua Req Gaji: {analytics.reqGajiCount} ({formatRupiah(analytics.totalWeeklySalary)})
+              <div className="text-[11px] text-amber-700 mt-0.5 font-mono tabular-nums">
+                Pajak 15% (≥4 Jt): -{formatRupiah(analytics.eligibleTaxTotal)} · Req Gaji Bersih:{' '}
+                {formatRupiah(analytics.totalNetWeeklySalary)}
               </div>
             </div>
 
@@ -3543,25 +3802,26 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h3 className="text-base font-semibold text-slate-900">
-                    Rekapitulasi Gaji &amp; Status Req Gaji
+                    Rekapitulasi Gaji (Setiap {SALARY_PAYOUT_CYCLE_WEEKS} Minggu) &amp; Pajak 15%
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     Layak cair: {analytics.eligibleSalaryCount} / {analytics.totalMembers} anggota
-                    (Req Gaji &amp; min. 3 hari duty) · Total Req Gaji: {analytics.reqGajiCount}{' '}
-                    anggota.
+                    (Req Gaji &amp; min. 3 duty) · Pajak 15% untuk gaji ≥{' '}
+                    {formatRupiah(SALARY_TAX_THRESHOLD)}.
                   </p>
                 </div>
                 <div className="text-end shrink-0">
                   <div className="text-sm font-mono font-bold text-emerald-700 tabular-nums">
-                    {formatRupiah(analytics.eligibleWeeklySalary)}
+                    {formatRupiah(analytics.eligibleNetWeeklySalary)}
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 tabular-nums">
-                    Req Gaji: {formatRupiah(analytics.totalWeeklySalary)}
+                    Bruto: {formatRupiah(analytics.eligibleWeeklySalary)} · Req:{' '}
+                    {formatRupiah(analytics.totalNetWeeklySalary)}
                   </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3 text-xs border-b border-slate-100 pb-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs border-b border-slate-100 pb-3">
                 <div>
                   <div className="text-slate-500">Gaji Awal (≥3 Duty)</div>
                   <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
@@ -3578,6 +3838,12 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                   <div className="text-slate-500">Bonus</div>
                   <div className="font-mono font-semibold text-emerald-600 mt-0.5 tabular-nums">
                     +{formatRupiah(analytics.eligibleBonus)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-500">Pajak 15% (≥4 Jt)</div>
+                  <div className="font-mono font-semibold text-amber-700 mt-0.5 tabular-nums">
+                    -{formatRupiah(analytics.eligibleTaxTotal)}
                   </div>
                 </div>
               </div>
@@ -4140,17 +4406,17 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                 summary: duty.summary,
                               });
                             }}
-                            className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-900"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-slate-600 hover:border-cyan-500 hover:bg-cyan-50 hover:text-cyan-700 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </HapticButton>
                           {isConfirmingDelete ? (
-                            <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                            <div className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5">
                               <button
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => handleDeleteDuty(duty)}
-                                className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
                               >
                                 {isBusy ? '...' : 'Hapus'}
                               </button>
@@ -4158,7 +4424,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => setConfirmDeleteDutyId(null)}
-                                className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                                className="px-1.5 py-0.5 text-slate-600 hover:text-slate-900 text-[11px] font-medium cursor-pointer"
                               >
                                 Batal
                               </button>
@@ -4174,7 +4440,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                 setEditingDuty(null);
                                 setConfirmDeleteDutyId(duty.id);
                               }}
-                              className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-rose-500 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </HapticButton>
@@ -4266,6 +4532,30 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                 </HapticButton>
               </div>
             </div>
+            {(() => {
+              const rawNum = Math.max(
+                0,
+                Math.round(Number(newMemberGajiAwal.replace(/[^\d]/g, '')) || 0)
+              );
+              const preview = calculateSalaryTaxBreakdown(rawNum);
+              if (rawNum <= 0) return null;
+              return (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-slate-600">
+                    Siklus Gaji: Setiap {SALARY_PAYOUT_CYCLE_WEEKS} Minggu · Bruto:{' '}
+                    <strong className="text-slate-900">{formatRupiah(preview.grossSalary)}</strong>
+                  </span>
+                  <span className={preview.isTaxable ? 'text-amber-700 font-semibold' : 'text-slate-500'}>
+                    {preview.isTaxable
+                      ? `Pajak 15% (≥4 Jt): -${formatRupiah(preview.taxAmount)}`
+                      : 'Bebas Pajak (<4 Jt)'}
+                  </span>
+                  <span className="text-emerald-700 font-semibold">
+                    Gaji Bersih Cair: {formatRupiah(preview.netSalary)}
+                  </span>
+                </div>
+              );
+            })()}
           </form>
 
           <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
@@ -4441,19 +4731,31 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                           </label>
                         </div>
                         <div className="sm:col-span-4 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200">
-                          <span className="font-mono text-slate-700">
-                            Estimasi Total Gaji:{' '}
-                            <strong className="text-emerald-700">
-                              {formatRupiah(
-                                Math.max(
-                                  0,
-                                  editingMember.gajiAwalNum +
-                                    editingMember.bonusNum -
-                                    editingMember.potonganNum
-                                )
-                              )}
-                            </strong>
-                          </span>
+                          {(() => {
+                            const editGross = Math.max(
+                              0,
+                              editingMember.gajiAwalNum +
+                                editingMember.bonusNum -
+                                editingMember.potonganNum
+                            );
+                            const editBreakdown = calculateSalaryTaxBreakdown(editGross);
+                            return (
+                              <span className="font-mono text-slate-700">
+                                Bruto: <strong>{formatRupiah(editBreakdown.grossSalary)}</strong> ·{' '}
+                                <span
+                                  className={
+                                    editBreakdown.isTaxable ? 'text-amber-700 font-semibold' : ''
+                                  }
+                                >
+                                  Pajak 15%: -{formatRupiah(editBreakdown.taxAmount)}
+                                </span>{' '}
+                                · Gaji Bersih (3 Mgg):{' '}
+                                <strong className="text-emerald-700">
+                                  {formatRupiah(editBreakdown.netSalary)}
+                                </strong>
+                              </span>
+                            );
+                          })()}
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
@@ -4477,27 +4779,38 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                     ) : (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-semibold text-slate-900">{m.name}</span>
-                            <span className="text-xs font-mono font-semibold text-emerald-700 tabular-nums">
-                              {m.totalSalary || formatRupiah(m.totalSalaryNum ?? 0)}
-                            </span>
-                            <span
-                              className={`text-[11px] font-mono ${
-                                m.reqGaji
-                                  ? getEffectiveDutyCount(m) >= 3
-                                    ? 'text-emerald-700 font-semibold'
-                                    : 'text-amber-600'
-                                  : 'text-slate-400'
-                              }`}
-                            >
-                              {m.reqGaji
-                                ? getEffectiveDutyCount(m) >= 3
-                                  ? '· Req & ≥3 Duty ✓'
-                                  : `· Req (Duty ${getEffectiveDutyCount(m)}/3)`
-                                : '· Belum Req'}
-                            </span>
-                          </div>
+                          {(() => {
+                            const memBreakdown = resolveMemberSalaryBreakdown(m);
+                            return (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-semibold text-slate-900">{m.name}</span>
+                                <span className="text-xs font-mono font-semibold text-emerald-700 tabular-nums">
+                                  Bersih {formatRupiah(memBreakdown.netSalary)}
+                                </span>
+                                {memBreakdown.isTaxable && (
+                                  <span className="text-[11px] font-mono text-amber-700 tabular-nums">
+                                    (Bruto {formatRupiah(memBreakdown.grossSalary)} · Pajak 15% -
+                                    {formatRupiah(memBreakdown.taxAmount)})
+                                  </span>
+                                )}
+                                <span
+                                  className={`text-[11px] font-mono ${
+                                    m.reqGaji
+                                      ? getEffectiveDutyCount(m) >= 3
+                                        ? 'text-emerald-700 font-semibold'
+                                        : 'text-amber-600'
+                                      : 'text-slate-400'
+                                  }`}
+                                >
+                                  {m.reqGaji
+                                    ? getEffectiveDutyCount(m) >= 3
+                                      ? '· Req & ≥3 Duty ✓'
+                                      : `· Req (Duty ${getEffectiveDutyCount(m)}/3)`
+                                    : '· Belum Req'}
+                                </span>
+                              </div>
+                            );
+                          })()}
                           <div className="text-xs text-slate-500 font-mono">
                             {m.badgeId} · {m.rank} · {m.division} · Duty {getEffectiveDutyCount(m)}{' '}
                             · Izin {getEffectiveIzinCount(m)} · Alpa {getEffectiveAlpaCount(m)}
@@ -4540,17 +4853,17 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                 potonganNum: m.potonganNum ?? 0,
                               });
                             }}
-                            className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-900"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-slate-600 hover:border-cyan-500 hover:bg-cyan-50 hover:text-cyan-700 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </HapticButton>
                           {isConfirmingDelete ? (
-                            <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                            <div className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5">
                               <button
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => handleDeleteMember(m)}
-                                className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
                               >
                                 {isBusy ? '...' : 'Hapus'}
                               </button>
@@ -4558,7 +4871,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => setConfirmDeleteMemberId(null)}
-                                className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                                className="px-1.5 py-0.5 text-slate-600 hover:text-slate-900 text-[11px] font-medium cursor-pointer"
                               >
                                 Batal
                               </button>
@@ -4574,7 +4887,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                 setEditingMember(null);
                                 setConfirmDeleteMemberId(m.id);
                               }}
-                              className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-rose-500 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </HapticButton>
@@ -4845,33 +5158,43 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
 
               {(() => {
                 const s = (csvMemberPreview?.summary ?? lastCsvImportSummary?.summary)!;
+                const eligTax = s.eligibleTaxTotal ?? 0;
+                const eligNet = s.eligibleNetSalaryTotal ?? Math.max(0, s.eligibleSalaryTotal - eligTax);
+                const reqNet = s.totalNetSalaryReqGaji ?? s.totalSalaryReqGaji;
+                const allTax = s.allMembersTaxTotal ?? 0;
+                const allNet = s.allMembersNetSalaryTotal ?? Math.max(0, s.allMembersSalaryTotal - allTax);
                 return (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                     <div className="rounded-lg border border-emerald-200 bg-white p-3.5">
-                      <div className="text-slate-500">Gaji Layak Cair (Req Gaji &amp; ≥3 Duty)</div>
+                      <div className="text-slate-500">
+                        Gaji Bersih / {SALARY_PAYOUT_CYCLE_WEEKS} Minggu (Req &amp; ≥3 Duty)
+                      </div>
                       <div className="text-lg font-mono font-bold text-emerald-700 mt-1 tabular-nums">
-                        {formatRupiah(s.eligibleSalaryTotal)}
+                        {formatRupiah(eligNet)}
                       </div>
                       <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
-                        {s.eligibleSalaryCount} / {s.totalRows} anggota penuhi syarat
+                        {s.eligibleSalaryCount} / {s.totalRows} anggota · Bruto{' '}
+                        {formatRupiah(s.eligibleSalaryTotal)} · Pajak 15% -{formatRupiah(eligTax)}
                       </div>
                     </div>
                     <div className="rounded-lg border border-slate-200 bg-white p-3.5">
-                      <div className="text-slate-500">Total Centang Req Gaji</div>
+                      <div className="text-slate-500">Total Centang Req Gaji (Bersih)</div>
                       <div className="text-lg font-mono font-bold text-slate-900 mt-1 tabular-nums">
+                        {formatRupiah(reqNet)}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                        {s.reqGajiCount} / {s.totalRows} anggota · Bruto{' '}
                         {formatRupiah(s.totalSalaryReqGaji)}
                       </div>
-                      <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
-                        {s.reqGajiCount} / {s.totalRows} anggota centang Req Gaji
-                      </div>
                     </div>
                     <div className="rounded-lg border border-slate-200 bg-white p-3.5">
-                      <div className="text-slate-500">Total Gaji Seluruh Roster CSV</div>
+                      <div className="text-slate-500">Seluruh Roster CSV (Bersih)</div>
                       <div className="text-lg font-mono font-bold text-[#0B1F3A] mt-1 tabular-nums">
-                        {formatRupiah(s.allMembersSalaryTotal)}
+                        {formatRupiah(allNet)}
                       </div>
                       <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
-                        Akumulasi {s.totalRows} baris anggota
+                        Bruto {formatRupiah(s.allMembersSalaryTotal)} · Pajak 15% -
+                        {formatRupiah(allTax)}
                       </div>
                     </div>
                   </div>
@@ -4884,38 +5207,44 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
             <div className="rounded-xl border border-slate-200 bg-white p-5">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <h4 className="text-sm font-semibold text-slate-900">
-                  Ringkasan Data &amp; Gaji SAMD Aktif Saat Ini
+                  Ringkasan Data &amp; Gaji SAMD (Setiap {SALARY_PAYOUT_CYCLE_WEEKS} Minggu · Pajak 15% ≥ Rp4 Jt)
                 </h4>
                 <span className="text-xs font-mono text-slate-500 tabular-nums">
-                  {analytics.totalMembers} personel aktif
+                  {analytics.totalMembers} personel aktif ({analytics.taxableMemberCount} kena pajak)
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-3.5">
-                  <div className="text-slate-600">Gaji Layak Cair (Req Gaji &amp; ≥3 Duty)</div>
+                  <div className="text-slate-600">
+                    Gaji Bersih / {SALARY_PAYOUT_CYCLE_WEEKS} Minggu (Req &amp; ≥3 Duty)
+                  </div>
                   <div className="text-lg font-mono font-bold text-emerald-700 mt-1 tabular-nums">
-                    {formatRupiah(analytics.eligibleWeeklySalary)}
+                    {formatRupiah(analytics.eligibleNetWeeklySalary)}
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
-                    {analytics.eligibleSalaryCount} / {analytics.totalMembers} anggota
+                    {analytics.eligibleSalaryCount} / {analytics.totalMembers} · Bruto{' '}
+                    {formatRupiah(analytics.eligibleWeeklySalary)} · Pajak -
+                    {formatRupiah(analytics.eligibleTaxTotal)}
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
-                  <div className="text-slate-600">Total Centang Req Gaji</div>
+                  <div className="text-slate-600">Total Centang Req Gaji (Bersih)</div>
                   <div className="text-lg font-mono font-bold text-slate-900 mt-1 tabular-nums">
-                    {formatRupiah(analytics.totalWeeklySalary)}
+                    {formatRupiah(analytics.totalNetWeeklySalary)}
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
-                    {analytics.reqGajiCount} / {analytics.totalMembers} anggota
+                    {analytics.reqGajiCount} / {analytics.totalMembers} · Bruto{' '}
+                    {formatRupiah(analytics.totalWeeklySalary)}
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-white p-3.5">
-                  <div className="text-slate-600">Total Gaji Seluruh Roster</div>
+                  <div className="text-slate-600">Seluruh Roster (Bersih)</div>
                   <div className="text-lg font-mono font-bold text-[#0B1F3A] mt-1 tabular-nums">
-                    {formatRupiah(analytics.allMembersSalaryTotal)}
+                    {formatRupiah(analytics.allMembersNetSalaryTotal)}
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
-                    Periode {csvPeriodLabel}
+                    Bruto {formatRupiah(analytics.allMembersSalaryTotal)} · Pajak 15% -
+                    {formatRupiah(analytics.allMembersTaxTotal)}
                   </div>
                 </div>
               </div>
@@ -5121,16 +5450,19 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
               </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <div className="text-xs font-medium text-slate-500">Total Jam Duty &amp; Gaji</div>
+              <div className="text-xs font-medium text-slate-500">
+                Total Jam Duty &amp; Gaji ({SALARY_PAYOUT_CYCLE_WEEKS} Minggu)
+              </div>
               <div className="text-3xl font-bold text-slate-900 mt-1.5 font-mono tabular-nums">
                 {monthlyFilteredStats.totalJam} jam
               </div>
               <div className="text-xs text-emerald-700 font-semibold mt-1 font-mono tabular-nums">
-                Layak (≥3 Duty): {formatRupiah(monthlyFilteredStats.totalEligibleGaji)} (
+                Bersih (≥3 Duty): {formatRupiah(monthlyFilteredStats.totalEligibleNetGaji)} (
                 {monthlyFilteredStats.eligibleCount})
               </div>
-              <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                Semua Req Gaji: {formatRupiah(monthlyFilteredStats.totalReqGaji)}
+              <div className="text-[11px] text-amber-700 font-mono tabular-nums">
+                Pajak 15%: -{formatRupiah(monthlyFilteredStats.totalEligibleTax)} · Req Bersih:{' '}
+                {formatRupiah(monthlyFilteredStats.totalReqGajiNet)}
               </div>
             </div>
           </div>
@@ -5143,7 +5475,9 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                   Ringkasan Kehadiran Anggota — {selectedMonth === 'ALL' ? 'Semua Periode' : selectedMonth}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Akumulasi hadir, izin, alpa, dan total jam duty sepanjang periode ini.
+                  Akumulasi hadir, izin, alpa, total jam duty, serta gaji bersih per{' '}
+                  {SALARY_PAYOUT_CYCLE_WEEKS} minggu (pajak 15% untuk gaji ≥{' '}
+                  {formatRupiah(SALARY_TAX_THRESHOLD)}).
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -5185,53 +5519,70 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                     <th className="py-2.5 px-3 text-end font-medium">Alpa</th>
                     <th className="py-2.5 px-3 text-end font-medium">Total Jam</th>
                     <th className="py-2.5 px-3 text-end font-medium">Rate</th>
-                    <th className="py-2.5 px-3 text-end font-medium">Gaji Terakhir</th>
+                    <th className="py-2.5 px-3 text-end font-medium">Gaji Bruto</th>
+                    <th className="py-2.5 px-3 text-end font-medium">Pajak 15%</th>
+                    <th className="py-2.5 px-3 text-end font-medium">Gaji Bersih (3 Mgg)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {monthlyFilteredStats.rows.map((r) => (
-                    <tr key={r.member.id} className="hover:bg-slate-50/70">
-                      <td className="py-3 px-3 font-mono text-slate-500 whitespace-nowrap">
-                        {r.member.badgeId}
-                      </td>
-                      <td className="py-3 px-3 font-semibold text-slate-900">{r.member.name}</td>
-                      <td className="py-3 px-3 text-slate-600">{r.member.rank}</td>
-                      <td className="py-3 px-3">
-                        <span
-                          className={`font-semibold ${
-                            r.member.reqGaji ? 'text-emerald-700' : 'text-slate-400'
+                  {monthlyFilteredStats.rows.map((r) => {
+                    const breakdown = resolveMemberSalaryBreakdown(r.member);
+                    return (
+                      <tr key={r.member.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-3 font-mono text-slate-500 whitespace-nowrap">
+                          {r.member.badgeId}
+                        </td>
+                        <td className="py-3 px-3 font-semibold text-slate-900">{r.member.name}</td>
+                        <td className="py-3 px-3 text-slate-600">{r.member.rank}</td>
+                        <td className="py-3 px-3">
+                          <span
+                            className={`font-semibold ${
+                              r.member.reqGaji ? 'text-emerald-700' : 'text-slate-400'
+                            }`}
+                          >
+                            {r.member.reqGaji ? 'Sudah' : 'Belum'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-end font-mono font-semibold text-emerald-700 tabular-nums">
+                          {r.hadir}
+                        </td>
+                        <td className="py-3 px-3 text-end font-mono font-semibold text-amber-600 tabular-nums">
+                          {r.telat}
+                        </td>
+                        <td className="py-3 px-3 text-end font-mono font-semibold text-blue-600 tabular-nums">
+                          {r.izin}
+                        </td>
+                        <td className="py-3 px-3 text-end font-mono font-semibold text-rose-600 tabular-nums">
+                          {r.alpa}
+                        </td>
+                        <td className="py-3 px-3 text-end font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                          {r.totalHours > 0 ? `${r.totalHours} jam` : '0 mnt'}
+                        </td>
+                        <td
+                          className={`py-3 px-3 text-end font-mono font-semibold tabular-nums ${
+                            r.rate >= 75 ? 'text-emerald-700' : 'text-rose-600'
                           }`}
                         >
-                          {r.member.reqGaji ? 'Sudah' : 'Belum'}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 text-end font-mono font-semibold text-emerald-700 tabular-nums">
-                        {r.hadir}
-                      </td>
-                      <td className="py-3 px-3 text-end font-mono font-semibold text-amber-600 tabular-nums">
-                        {r.telat}
-                      </td>
-                      <td className="py-3 px-3 text-end font-mono font-semibold text-blue-600 tabular-nums">
-                        {r.izin}
-                      </td>
-                      <td className="py-3 px-3 text-end font-mono font-semibold text-rose-600 tabular-nums">
-                        {r.alpa}
-                      </td>
-                      <td className="py-3 px-3 text-end font-mono text-slate-700 tabular-nums whitespace-nowrap">
-                        {r.totalHours > 0 ? `${r.totalHours} jam` : '0 mnt'}
-                      </td>
-                      <td
-                        className={`py-3 px-3 text-end font-mono font-semibold tabular-nums ${
-                          r.rate >= 75 ? 'text-emerald-700' : 'text-rose-600'
-                        }`}
-                      >
-                        {r.rate}%
-                      </td>
-                      <td className="py-3 px-3 text-end font-mono font-semibold text-slate-800 tabular-nums whitespace-nowrap">
-                        {r.member.totalSalary || formatRupiah(r.member.totalSalaryNum ?? 0)}
-                      </td>
-                    </tr>
-                  ))}
+                          {r.rate}%
+                        </td>
+                        <td className="py-3 px-3 text-end font-mono text-slate-600 tabular-nums whitespace-nowrap">
+                          {formatRupiah(breakdown.grossSalary)}
+                        </td>
+                        <td className="py-3 px-3 text-end font-mono tabular-nums whitespace-nowrap">
+                          {breakdown.isTaxable ? (
+                            <span className="text-amber-700 font-semibold">
+                              -{formatRupiah(breakdown.taxAmount)}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">Rp0</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-end font-mono font-semibold text-emerald-700 tabular-nums whitespace-nowrap">
+                          {formatRupiah(breakdown.netSalary)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -5382,17 +5733,17 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                   notes: req.notes,
                                 });
                               }}
-                              className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-900"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-slate-600 hover:border-cyan-500 hover:bg-cyan-50 hover:text-cyan-700 cursor-pointer"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </HapticButton>
                             {isConfirmingDelete ? (
-                              <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                              <div className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5">
                                 <button
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => handleDeleteIzin(req)}
-                                  className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                  className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
                                 >
                                   {isBusy ? '...' : 'Hapus'}
                                 </button>
@@ -5400,7 +5751,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => setConfirmDeleteIzinId(null)}
-                                  className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                                  className="px-1.5 py-0.5 text-slate-600 hover:text-slate-900 text-[11px] font-medium cursor-pointer"
                                 >
                                   Batal
                                 </button>
@@ -5416,7 +5767,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                   setEditingIzin(null);
                                   setConfirmDeleteIzinId(req.id);
                                 }}
-                                className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                                className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-rose-500 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </HapticButton>
@@ -5736,14 +6087,14 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                   setEditAccStatus(acc.status);
                                   setEditAccCode('');
                                 }}
-                                className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-900 cursor-pointer"
+                                className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-slate-600 hover:border-cyan-500 hover:bg-cyan-50 hover:text-cyan-700 cursor-pointer transition-colors"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
                             )}
 
                             {isConfirmingDelete ? (
-                              <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                              <div className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5">
                                 <button
                                   type="button"
                                   disabled={isBusy}
@@ -5751,7 +6102,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                     e.stopPropagation();
                                     handleDeleteAccount(acc);
                                   }}
-                                  className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
+                                  className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
                                 >
                                   {isBusy ? '...' : 'Hapus'}
                                 </button>
@@ -5789,10 +6140,10 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                   setEditingAccId(null);
                                   setConfirmDeleteAccId(acc.id);
                                 }}
-                                className={`p-1.5 rounded cursor-pointer ${
+                                className={`inline-flex items-center justify-center w-7 h-7 rounded-md border cursor-pointer transition-colors ${
                                   isCurrentUser
-                                    ? 'text-slate-300 hover:text-slate-400'
-                                    : 'hover:bg-rose-50 text-slate-500 hover:text-rose-700'
+                                    ? 'border-slate-100 bg-slate-50 text-slate-300 hover:text-slate-400'
+                                    : 'border-slate-200 bg-white text-rose-500 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700'
                                 }`}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -6228,17 +6579,17 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                               setConfirmDeleteHubKey(null);
                               setEditingPos({ ...pos });
                             }}
-                            className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-slate-600 hover:border-cyan-500 hover:bg-cyan-50 hover:text-cyan-700 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </HapticButton>
                           {isConfirming ? (
-                            <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                            <div className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5">
                               <button
                                 type="button"
                                 disabled={savingHubAction}
                                 onClick={() => handleDeletePosition(pos.id)}
-                                className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
                               >
                                 Hapus
                               </button>
@@ -6246,7 +6597,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                 type="button"
                                 disabled={savingHubAction}
                                 onClick={() => setConfirmDeleteHubKey(null)}
-                                className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                                className="px-1.5 py-0.5 text-slate-600 hover:text-slate-900 text-[11px] font-medium cursor-pointer"
                               >
                                 Batal
                               </button>
@@ -6258,8 +6609,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                               title="Hapus formasi"
                               aria-label={`Hapus formasi ${pos.title}`}
                               disabled={savingHubAction}
-                              onClick={() => setConfirmDeleteHubKey(deleteKey)}
-                              className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                              onClick={() => {
+                                setEditingPos(null);
+                                setConfirmDeleteHubKey(deleteKey);
+                              }}
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-rose-500 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </HapticButton>
@@ -6341,12 +6695,12 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                           Tolak
                         </HapticButton>
                         {confirmDeleteHubKey === `app:${app.id}` ? (
-                          <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                          <div className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5">
                             <button
                               type="button"
                               disabled={savingHubAction}
                               onClick={() => handleDeleteApplication(app.id)}
-                              className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                              className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
                             >
                               Hapus
                             </button>
@@ -6354,7 +6708,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                               type="button"
                               disabled={savingHubAction}
                               onClick={() => setConfirmDeleteHubKey(null)}
-                              className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                              className="px-1.5 py-0.5 text-slate-600 hover:text-slate-900 text-[11px] font-medium cursor-pointer"
                             >
                               Batal
                             </button>
@@ -6367,7 +6721,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                             aria-label={`Hapus lamaran ${app.fullName}`}
                             disabled={savingHubAction}
                             onClick={() => setConfirmDeleteHubKey(`app:${app.id}`)}
-                            className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-rose-500 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </HapticButton>
@@ -6578,7 +6932,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                             </div>
                           </div>
                         </div>
-                        <div className="inline-flex items-center gap-1 shrink-0">
+                        <div className="inline-flex items-center gap-1.5 shrink-0">
                           <HapticButton
                             type="button"
                             haptic="tap"
@@ -6589,17 +6943,17 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                               setConfirmDeleteHubKey(null);
                               setEditingNews({ ...item });
                             }}
-                            className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-slate-600 hover:border-cyan-500 hover:bg-cyan-50 hover:text-cyan-700 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </HapticButton>
                           {isConfirming ? (
-                            <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                            <div className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5">
                               <button
                                 type="button"
                                 disabled={savingHubAction}
                                 onClick={() => handleDeleteNewsItem(item.id)}
-                                className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
                               >
                                 Hapus
                               </button>
@@ -6607,7 +6961,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                 type="button"
                                 disabled={savingHubAction}
                                 onClick={() => setConfirmDeleteHubKey(null)}
-                                className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                                className="px-1.5 py-0.5 text-slate-600 hover:text-slate-900 text-[11px] font-medium cursor-pointer"
                               >
                                 Batal
                               </button>
@@ -6619,8 +6973,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                               title="Hapus berita"
                               aria-label={`Hapus berita ${item.title}`}
                               disabled={savingHubAction}
-                              onClick={() => setConfirmDeleteHubKey(deleteKey)}
-                              className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                              onClick={() => {
+                                setEditingNews(null);
+                                setConfirmDeleteHubKey(deleteKey);
+                              }}
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-rose-500 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </HapticButton>
@@ -6772,7 +7129,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                               {f.code} · {f.feeLabel}
                             </div>
                           </div>
-                          <div className="inline-flex items-center gap-1 shrink-0">
+                          <div className="inline-flex items-center gap-1.5 shrink-0">
                             <HapticButton
                               type="button"
                               haptic="tap"
@@ -6783,17 +7140,17 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                 setConfirmDeleteHubKey(null);
                                 setEditingFee({ ...f });
                               }}
-                              className="p-1 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-slate-600 hover:border-cyan-500 hover:bg-cyan-50 hover:text-cyan-700 cursor-pointer"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </HapticButton>
                             {isConfirming ? (
-                              <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                              <div className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5">
                                 <button
                                   type="button"
                                   disabled={savingHubAction}
                                   onClick={() => handleDeleteServiceFee(f.id)}
-                                  className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                  className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
                                 >
                                   Hapus
                                 </button>
@@ -6801,7 +7158,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                   type="button"
                                   disabled={savingHubAction}
                                   onClick={() => setConfirmDeleteHubKey(null)}
-                                  className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                                  className="px-1.5 py-0.5 text-slate-600 hover:text-slate-900 text-[11px] font-medium cursor-pointer"
                                 >
                                   Batal
                                 </button>
@@ -6813,8 +7170,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                 title="Hapus tarif"
                                 aria-label={`Hapus tarif ${f.serviceName}`}
                                 disabled={savingHubAction}
-                                onClick={() => setConfirmDeleteHubKey(deleteKey)}
-                                className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                                onClick={() => {
+                                  setEditingFee(null);
+                                  setConfirmDeleteHubKey(deleteKey);
+                                }}
+                                className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-rose-500 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </HapticButton>
@@ -6958,7 +7318,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                 {c.hotline} · {c.location}
                               </div>
                             </div>
-                            <div className="inline-flex items-center gap-1 shrink-0">
+                            <div className="inline-flex items-center gap-1.5 shrink-0">
                               <HapticButton
                                 type="button"
                                 haptic="tap"
@@ -6969,17 +7329,17 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                   setConfirmDeleteHubKey(null);
                                   setEditingContact({ ...c });
                                 }}
-                                className="p-1 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                                className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-slate-600 hover:border-cyan-500 hover:bg-cyan-50 hover:text-cyan-700 cursor-pointer"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </HapticButton>
                               {isConfirming ? (
-                                <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                                <div className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5">
                                   <button
                                     type="button"
                                     disabled={savingHubAction}
                                     onClick={() => handleDeleteEmergencyContact(c.id)}
-                                    className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                    className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
                                   >
                                     Hapus
                                   </button>
@@ -6987,7 +7347,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                     type="button"
                                     disabled={savingHubAction}
                                     onClick={() => setConfirmDeleteHubKey(null)}
-                                    className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                                    className="px-1.5 py-0.5 text-slate-600 hover:text-slate-900 text-[11px] font-medium cursor-pointer"
                                   >
                                     Batal
                                   </button>
@@ -6999,8 +7359,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                   title="Hapus kontak"
                                   aria-label={`Hapus kontak ${c.unitName}`}
                                   disabled={savingHubAction}
-                                  onClick={() => setConfirmDeleteHubKey(deleteKey)}
-                                  className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                                  onClick={() => {
+                                    setEditingContact(null);
+                                    setConfirmDeleteHubKey(deleteKey);
+                                  }}
+                                  className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-rose-500 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </HapticButton>
@@ -7108,7 +7471,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                               </span>{' '}
                               <span className="font-semibold text-slate-900">{r.title}</span>
                             </div>
-                            <div className="inline-flex items-center gap-1 shrink-0">
+                            <div className="inline-flex items-center gap-1.5 shrink-0">
                               <HapticButton
                                 type="button"
                                 haptic="tap"
@@ -7119,17 +7482,17 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                   setConfirmDeleteHubKey(null);
                                   setEditingReg({ ...r });
                                 }}
-                                className="p-1 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                                className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-slate-600 hover:border-cyan-500 hover:bg-cyan-50 hover:text-cyan-700 cursor-pointer"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </HapticButton>
                               {isConfirming ? (
-                                <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5">
+                                <div className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5">
                                   <button
                                     type="button"
                                     disabled={savingHubAction}
                                     onClick={() => handleDeleteRegulation(r.id)}
-                                    className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                    className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
                                   >
                                     Hapus
                                   </button>
@@ -7137,7 +7500,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                     type="button"
                                     disabled={savingHubAction}
                                     onClick={() => setConfirmDeleteHubKey(null)}
-                                    className="px-1.5 py-0.5 text-slate-600 text-[11px] cursor-pointer"
+                                    className="px-1.5 py-0.5 text-slate-600 hover:text-slate-900 text-[11px] font-medium cursor-pointer"
                                   >
                                     Batal
                                   </button>
@@ -7149,8 +7512,11 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                                   title="Hapus regulasi"
                                   aria-label={`Hapus regulasi ${r.title}`}
                                   disabled={savingHubAction}
-                                  onClick={() => setConfirmDeleteHubKey(deleteKey)}
-                                  className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                                  onClick={() => {
+                                    setEditingReg(null);
+                                    setConfirmDeleteHubKey(deleteKey);
+                                  }}
+                                  className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-rose-500 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </HapticButton>
@@ -7233,7 +7599,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                     aria-label={`Hapus log ${log.action}`}
                     disabled={savingLogId === log.id}
                     onClick={() => handleDeleteActivityLog(log.id)}
-                    className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                    className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-slate-200 bg-white text-rose-500 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </HapticButton>

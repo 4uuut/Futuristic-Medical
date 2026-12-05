@@ -19,7 +19,8 @@ type RuleCategoryFilter =
   | 'area_service'
   | 'roleplay_asset'
   | 'sanctions_justice'
-  | 'patient_companion';
+  | 'patient_companion'
+  | 'kta_bpjs';
 
 interface LegalBasisItem {
   code: string;
@@ -274,6 +275,34 @@ const RULE_ARTICLES: RuleArticle[] = [
       },
     ],
   },
+  {
+    id: 'pasal-8',
+    numberLabel: 'Pasal 8',
+    title: 'Sistem KTA Instansi, Pengecualian All TNF & BPJS',
+    reference: 'Regulasi Resmi Diskon & Identitas Instansi Futuristic Medical Department',
+    category: 'kta_bpjs',
+    icon: 'shield',
+    clauses: [
+      {
+        code: '8.1',
+        title: 'Daftar 8 Instansi Penerima Sistem KTA (Pangkat Di Atas Import)',
+        detail:
+          'Sistem KTA hanya berlaku bagi anggota LSPD, LVPD, SFPD, Pemerintah, Bengkel, Pedagang, BIN, dan CNN yang berpangkat di atas Import, sedang bertugas (On-Duty mengenakan seragam dinas resmi), serta menunjukkan KTP atau KTA yang sah.',
+      },
+      {
+        code: '8.2',
+        title: 'KTA Tidak Berlaku Bagi All TNF (Wajib Arahkan ke BPJS)',
+        detail:
+          'Sistem KTA TIDAK BERLAKU bagi seluruh personel All TNF. Jika anggota All TNF (maupun personel di pangkat Import ke bawah) ingin mendapatkan diskon biaya medis, petugas wajib mengarahkan mereka untuk membuat BPJS terlebih dahulu.',
+      },
+      {
+        code: '8.3',
+        title: 'Rincian Diskon BPJS Aktif (25% Operasi & Treatment)',
+        detail:
+          'Pendaftaran BPJS Baru sebesar Rp 2.500.000 (Perpanjangan Rp 400.000) memberikan potongan harga 25% untuk Operasi Berat (menjadi Rp 525.000), Operasi Lokal (menjadi Rp 375.000), dan Treatment (menjadi Rp 93.750).',
+      },
+    ],
+  },
 ];
 
 const SANCTION_TIERS: SanctionTier[] = [
@@ -434,6 +463,7 @@ export const CitizenRulesView: React.FC<CitizenRulesViewProps> = ({
     { id: 'roleplay_asset', label: 'Pasal 4–5 · Roleplay & Aset' },
     { id: 'sanctions_justice', label: 'Pasal 6 & Due Process' },
     { id: 'patient_companion', label: 'Pasal 7 · Tamu & Obat' },
+    { id: 'kta_bpjs', label: 'Pasal 8 · KTA & BPJS' },
   ];
 
   const totalMatches =

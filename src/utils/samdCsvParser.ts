@@ -9,6 +9,18 @@ import type {
   UrgencyLevel,
 } from '../types/medical';
 
+export const SALARY_PAYOUT_CYCLE_WEEKS = 3;
+export const SALARY_TAX_THRESHOLD = 4_000_000;
+export const SALARY_TAX_RATE = 0.15;
+
+export interface MemberSalaryBreakdown {
+  grossSalary: number;
+  taxRatePct: number;
+  taxAmount: number;
+  netSalary: number;
+  isTaxable: boolean;
+}
+
 export interface ParsedCsvImportResult {
   members: DepartmentMember[];
   attendanceRecords: AttendanceRecord[];
@@ -21,12 +33,18 @@ export interface ParsedCsvImportResult {
     reqGajiCount: number;
     eligibleSalaryCount: number;
     eligibleSalaryTotal: number;
+    eligibleTaxTotal?: number;
+    eligibleNetSalaryTotal?: number;
     allMembersSalaryTotal: number;
+    allMembersTaxTotal?: number;
+    allMembersNetSalaryTotal?: number;
+    taxableMemberCount?: number;
     dateLabels: string[];
     gajiAwalTotal: number;
     potonganTotal: number;
     bonusTotal: number;
     totalSalaryReqGaji: number;
+    totalNetSalaryReqGaji?: number;
     detectedFormat: 'samd_absensi' | 'generic_members';
   };
 }
@@ -111,6 +129,46 @@ export function parseRupiahToNumber(raw: string | undefined): number {
   const digits = raw.replace(/[^\d-]/g, '');
   const parsed = Number(digits);
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function calculateSalaryTaxBreakdown(grossSalaryNum: number): MemberSalaryBreakdown {
+  const grossSalary = Math.max(0, Math.round(Number.isFinite(grossSalaryNum) ? grossSalaryNum : 0));
+  const isTaxable = grossSalary >= SALARY_TAX_THRESHOLD;
+  const taxAmount = isTaxable ? Math.round(grossSalary * SALARY_TAX_RATE) : 0;
+  const netSalary = Math.max(0, grossSalary - taxAmount);
+  return {
+    grossSalary,
+    taxRatePct: isTaxable ? 15 : 0,
+    taxAmount,
+    netSalary,
+    isTaxable,
+  };
+}
+
+export function resolveMemberSalaryBreakdown(
+  member: Pick<
+    DepartmentMember,
+    | 'totalSalaryNum'
+    | 'gajiAwalNum'
+    | 'bonusNum'
+    | 'potonganNum'
+    | 'totalSalary'
+    | 'taxAmountNum'
+    | 'netSalaryNum'
+  >
+): MemberSalaryBreakdown {
+  let grossSalary = 0;
+  if (typeof member.totalSalaryNum === 'number' && Number.isFinite(member.totalSalaryNum)) {
+    grossSalary = Math.max(0, Math.round(member.totalSalaryNum));
+  } else if (typeof member.gajiAwalNum === 'number' && Number.isFinite(member.gajiAwalNum)) {
+    grossSalary = Math.max(
+      0,
+      Math.round(member.gajiAwalNum + (member.bonusNum ?? 0) - (member.potonganNum ?? 0))
+    );
+  } else if (member.totalSalary) {
+    grossSalary = Math.max(0, parseRupiahToNumber(member.totalSalary));
+  }
+  return calculateSalaryTaxBreakdown(grossSalary);
 }
 
 function inferRankTier(rank: string): MemberRankTier {
@@ -281,11 +339,17 @@ export function parseDepartmentCsv(
   let reqGajiTotal = 0;
   let eligibleSalaryCount = 0;
   let eligibleSalaryTotal = 0;
+  let eligibleTaxTotal = 0;
+  let eligibleNetSalaryTotal = 0;
   let allMembersSalaryTotal = 0;
+  let allMembersTaxTotal = 0;
+  let allMembersNetSalaryTotal = 0;
+  let taxableMemberCount = 0;
   let gajiAwalTotal = 0;
   let potonganTotal = 0;
   let bonusTotal = 0;
   let totalSalaryReqGaji = 0;
+  let totalNetSalaryReqGaji = 0;
 
   for (let r = dataStartIdx; r < matrix.length; r++) {
     const row = matrix[r];
@@ -383,17 +447,26 @@ export function parseDepartmentCsv(
       totalSalaryCol !== -1
         ? parseRupiahToNumber(row[totalSalaryCol])
         : Math.max(0, gajiAwalNum - potonganNum + bonusNum);
+    const salaryBreakdown = calculateSalaryTaxBreakdown(totalSalaryNum);
 
-    allMembersSalaryTotal += totalSalaryNum;
+    allMembersSalaryTotal += salaryBreakdown.grossSalary;
+    allMembersTaxTotal += salaryBreakdown.taxAmount;
+    allMembersNetSalaryTotal += salaryBreakdown.netSalary;
+    if (salaryBreakdown.isTaxable) {
+      taxableMemberCount++;
+    }
 
     if (reqGaji) {
       gajiAwalTotal += gajiAwalNum;
       potonganTotal += potonganNum;
       bonusTotal += bonusNum;
-      totalSalaryReqGaji += totalSalaryNum;
+      totalSalaryReqGaji += salaryBreakdown.grossSalary;
+      totalNetSalaryReqGaji += salaryBreakdown.netSalary;
       if (effectiveDutyCount >= 3) {
         eligibleSalaryCount++;
-        eligibleSalaryTotal += totalSalaryNum;
+        eligibleSalaryTotal += salaryBreakdown.grossSalary;
+        eligibleTaxTotal += salaryBreakdown.taxAmount;
+        eligibleNetSalaryTotal += salaryBreakdown.netSalary;
       }
     }
 
@@ -432,7 +505,9 @@ export function parseDepartmentCsv(
       gajiAwalNum,
       potonganNum,
       bonusNum,
-      totalSalaryNum,
+      totalSalaryNum: salaryBreakdown.grossSalary,
+      taxAmountNum: salaryBreakdown.taxAmount,
+      netSalaryNum: salaryBreakdown.netSalary,
       dailyAttendance: Object.keys(dailyAttendance).length > 0 ? dailyAttendance : undefined,
     });
 
@@ -478,12 +553,18 @@ export function parseDepartmentCsv(
       reqGajiCount: reqGajiTotal,
       eligibleSalaryCount,
       eligibleSalaryTotal,
+      eligibleTaxTotal,
+      eligibleNetSalaryTotal,
       allMembersSalaryTotal,
+      allMembersTaxTotal,
+      allMembersNetSalaryTotal,
+      taxableMemberCount,
       dateLabels: dateCols.map((d) => d.label),
       gajiAwalTotal,
       potonganTotal,
       bonusTotal,
       totalSalaryReqGaji,
+      totalNetSalaryReqGaji,
       detectedFormat: hasSamdSubHeader ? 'samd_absensi' : 'generic_members',
     },
   };
